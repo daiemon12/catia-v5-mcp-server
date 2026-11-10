@@ -21,6 +21,31 @@ except ImportError:
     HAS_COM = False
 
 
+def _is_part_body(obj: Any) -> bool:
+    """Return True if *obj* looks like a CATIA Part Design Body."""
+    try:
+        return hasattr(obj, "Shapes")
+    except Exception:
+        return False
+
+
+def _collection_contains_name(collection: Any, name: str) -> bool:
+    """Return True if a 1-based CATIA COM collection contains an item named *name*."""
+    if collection is None:
+        return False
+    try:
+        count = collection.Count
+    except Exception:
+        return False
+    for idx in range(1, count + 1):
+        try:
+            if collection.Item(idx).Name == name:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 class CATIAConnection:
     """Manages connection to CATIA V5 via COM Automation."""
 
@@ -174,8 +199,48 @@ class CATIAConnection:
             )
 
     def get_active_part_body(self) -> Any:
-        """Get the main PartBody from the active Part document."""
+        """Get the active Part Design Body from the active Part document.
+
+        Returns the body that is currently 'in work': the InWorkObject itself
+        when it is a Body, or the owning Body when the InWorkObject is a solid
+        feature or Sketch inside a Body. Falls back to ``part.MainBody`` when
+        the InWorkObject is a Geometrical Set (GSD) element or unset.
+        """
         part = self.get_active_part()
+        try:
+            in_work = part.InWorkObject
+        except Exception:
+            return part.MainBody
+
+        if in_work is None:
+            return part.MainBody
+
+        # Walk InWorkObject -> (Shapes/Sketches) -> Body, handling Bodies
+        # directly as well as features/sketches with Parent references.
+        cur = in_work
+        for _ in range(5):
+            if cur is None or cur is part:
+                break
+            if _is_part_body(cur):
+                return cur
+            try:
+                cur = cur.Parent
+            except Exception:
+                break
+
+        # Fallback: scan each Body's Shapes and Sketches by name (useful when
+        # Parent is unavailable or wrapped in a COM proxy without Parent).
+        try:
+            name = in_work.Name
+            bodies = part.Bodies
+            for i in range(1, bodies.Count + 1):
+                body = bodies.Item(i)
+                for attr in ("Shapes", "Sketches"):
+                    if _collection_contains_name(getattr(body, attr, None), name):
+                        return body
+        except Exception:
+            pass
+
         return part.MainBody
 
     def get_origin_elements(self) -> dict[str, Any]:
