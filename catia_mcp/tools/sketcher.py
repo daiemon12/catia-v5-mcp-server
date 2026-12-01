@@ -214,6 +214,16 @@ class SketcherTools:
                             "type": "integer",
                             "description": "Index of second geometry element (for relational constraints)",
                         },
+                        "endpoint_1": {
+                            "type": "string",
+                            "enum": ["start", "end"],
+                            "description": "Use the start or end point of element 1 (a line or arc) instead of the element itself. Needed to join two line ends with a coincidence, e.g. to close a linkage loop.",
+                        },
+                        "endpoint_2": {
+                            "type": "string",
+                            "enum": ["start", "end"],
+                            "description": "Use the start or end point of element 2 instead of the element itself",
+                        },
                     },
                     "required": ["type"],
                 },
@@ -477,8 +487,22 @@ class SketcherTools:
 
         # AddMonoEltCst/AddBiEltCst take Reference arguments; passing raw
         # geometry elements raises DISP_E_TYPEMISMATCH (field-verified).
-        def _ref(index: int) -> Any:
-            return part.CreateReferenceFromObject(geom.Item(index))
+        # Line and arc end points are not listed in GeometricElements, so
+        # they are reached through the owning element (field report, V5R21).
+        ep1, ep2 = args.get("endpoint_1"), args.get("endpoint_2")
+
+        def _ref(index: int, endpoint: str | None = None) -> Any:
+            element = geom.Item(index)
+            if endpoint:
+                attribute = "StartPoint" if endpoint == "start" else "EndPoint"
+                try:
+                    element = getattr(element, attribute)
+                except Exception as error:
+                    raise ValueError(
+                        f"Element {index} ('{geom.Item(index).Name}') has no {endpoint} "
+                        "point; 'endpoint' applies to lines and arcs."
+                    ) from error
+            return part.CreateReferenceFromObject(element)
 
         # Dimensional constraints (need a geometry reference + value)
         if constraint_type in ("distance", "radius", "angle"):
@@ -488,16 +512,16 @@ class SketcherTools:
                 raise ValueError(f"Constraint type '{constraint_type}' requires 'geometry_index_1'.")
 
             if constraint_type == "distance" and idx2 is not None:
-                cst = constraints.AddBiEltCst(self._CST_DISTANCE, _ref(idx1), _ref(idx2))
+                cst = constraints.AddBiEltCst(self._CST_DISTANCE, _ref(idx1, ep1), _ref(idx2, ep2))
             elif constraint_type == "distance":
                 # A single-element distance is a length dimension in CATIA.
-                cst = constraints.AddMonoEltCst(self._CST_LENGTH, _ref(idx1))
+                cst = constraints.AddMonoEltCst(self._CST_LENGTH, _ref(idx1, ep1))
             elif constraint_type == "radius":
-                cst = constraints.AddMonoEltCst(self._CST_RADIUS, _ref(idx1))
+                cst = constraints.AddMonoEltCst(self._CST_RADIUS, _ref(idx1, ep1))
             else:  # angle
                 if idx2 is None:
                     raise ValueError("Angle constraint requires 'geometry_index_2'.")
-                cst = constraints.AddBiEltCst(self._CST_ANGLE, _ref(idx1), _ref(idx2))
+                cst = constraints.AddBiEltCst(self._CST_ANGLE, _ref(idx1, ep1), _ref(idx2, ep2))
             try:
                 # V5-6R2020: dimensional constraints must be driving to take
                 # the value (CatConstraintMode: driving = 0).
@@ -527,7 +551,7 @@ class SketcherTools:
         if constraint_type in ("horizontal", "vertical", "fix"):
             if idx1 is None:
                 raise ValueError(f"Constraint '{constraint_type}' requires 'geometry_index_1'.")
-            cst = constraints.AddMonoEltCst(cst_code, _ref(idx1))
+            cst = constraints.AddMonoEltCst(cst_code, _ref(idx1, ep1))
             if constraint_type == "fix":
                 try:
                     # Fix-in-space needs the reference type set explicitly
@@ -540,7 +564,7 @@ class SketcherTools:
                 raise ValueError(
                     f"Constraint '{constraint_type}' requires both 'geometry_index_1' and 'geometry_index_2'."
                 )
-            cst = constraints.AddBiEltCst(cst_code, _ref(idx1), _ref(idx2))
+            cst = constraints.AddBiEltCst(cst_code, _ref(idx1, ep1), _ref(idx2, ep2))
 
         return f"{constraint_type.capitalize()} constraint '{cst.Name}' added"
 

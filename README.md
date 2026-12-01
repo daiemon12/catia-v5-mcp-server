@@ -48,6 +48,10 @@ This MCP server exposes **101 tools** that let an AI agent:
   (proven there for GetPlane; GetCOG and GetPoint use the same route and
   the same mm coordinate convention). The inertia matrix (Inertia object)
   and the vertex-sweep bounding box await live confirmation.
+- **V5R21 (2011)**: connection, diagnostics, parameters, views, screenshots
+  and saving confirmed through the server, with no cache issue (issue #18).
+  On this release, sketch point coordinates cannot be read through late
+  binding and SPA measurement rejects 2D sketch elements.
 - **V5-6 2020**: full tool surface in active use by contributors.
 - **Working alongside the agent**: a contributor reports dimensioning and
   testing by hand in the same CATIA session while an agent runs tools in

@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **Assembly constraints ignored their geometry elements** (field report on
+  V5R21, #18): `catia_coincidence_constraint` accepted `element1`/`element2`
+  but passed the whole components, locking them together, and used wrong
+  CatConstraintType codes for coincidence and angle. Coincidence, offset and
+  angle now resolve one named element on each component through
+  `CreateReferenceFromName("<Root>/<Instance>/!<element>")`, use the On (2),
+  Distance (1) and Angle (6) codes, require both elements, and report a
+  failed assembly update. A hinge can now be assembled as two coincident
+  axis lines. Awaiting live confirmation.
+- **Sketch constraints could not target line end points** (#18):
+  `catia_sketch_constraint` gains `endpoint_1`/`endpoint_2` (`start`/`end`),
+  resolved through `StartPoint`/`EndPoint`, so two line ends can be joined
+  and closed linkage loops become expressible. Awaiting live confirmation.
 - Part Design, field evidence on V5-6R2020 (B30), signatures checked against
   the B30 type libraries:
   - Shaft/Groove set `RevoluteAxis` from the sketch's `AbsoluteAxis.VDirection`

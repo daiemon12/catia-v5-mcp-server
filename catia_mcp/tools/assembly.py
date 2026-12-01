@@ -73,8 +73,10 @@ class AssemblyTools:
             {
                 "name": "catia_coincidence_constraint",
                 "description": (
-                    "Create a Coincidence constraint between two components. "
-                    "Aligns axes, planes, or points of two components."
+                    "Create a Coincidence constraint between one geometry element of each "
+                    "of two components (plane to plane, line to line, point to point). "
+                    "Two coincident axis lines leave the rotation about that axis free, "
+                    "which is how a hinge is assembled."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -89,21 +91,21 @@ class AssemblyTools:
                         },
                         "element1": {
                             "type": "string",
-                            "description": "Geometry element on component1 (e.g., 'xy plane', 'Face.1')",
+                            "description": "Geometry element on component1, as named in its tree: an origin plane ('xy plane') or wireframe in a geometrical set ('KinGeo/Line.1')",
                         },
                         "element2": {
                             "type": "string",
-                            "description": "Geometry element on component2",
+                            "description": "Geometry element on component2, same naming",
                         },
                     },
-                    "required": ["component1", "component2"],
+                    "required": ["component1", "component2", "element1", "element2"],
                 },
             },
             {
                 "name": "catia_offset_constraint",
                 "description": (
-                    "Create an Offset constraint between two faces/planes of two components. "
-                    "Maintains a constant distance between the reference elements."
+                    "Create an Offset constraint between one planar or linear element of each "
+                    "of two components. Maintains a constant distance between them."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -116,17 +118,25 @@ class AssemblyTools:
                             "type": "string",
                             "description": "Name of second component",
                         },
+                        "element1": {
+                            "type": "string",
+                            "description": "Geometry element on component1, as named in its tree: an origin plane ('xy plane') or wireframe in a geometrical set ('KinGeo/Line.1')",
+                        },
+                        "element2": {
+                            "type": "string",
+                            "description": "Geometry element on component2, same naming",
+                        },
                         "offset": {
                             "type": "number",
                             "description": "Offset distance in mm",
                         },
                     },
-                    "required": ["component1", "component2", "offset"],
+                    "required": ["component1", "component2", "element1", "element2", "offset"],
                 },
             },
             {
                 "name": "catia_angle_constraint",
-                "description": "Create an Angle constraint between two components.",
+                "description": "Create an Angle constraint between one geometry element (plane or line) of each of two components.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -138,12 +148,20 @@ class AssemblyTools:
                             "type": "string",
                             "description": "Name of second component",
                         },
+                        "element1": {
+                            "type": "string",
+                            "description": "Geometry element on component1, as named in its tree: an origin plane ('xy plane') or wireframe in a geometrical set ('KinGeo/Line.1')",
+                        },
+                        "element2": {
+                            "type": "string",
+                            "description": "Geometry element on component2, same naming",
+                        },
                         "angle": {
                             "type": "number",
                             "description": "Angle in degrees",
                         },
                     },
-                    "required": ["component1", "component2", "angle"],
+                    "required": ["component1", "component2", "element1", "element2", "angle"],
                 },
             },
             {
@@ -228,61 +246,120 @@ class AssemblyTools:
         self.conn.refresh_display()
         return f"New Part component created in assembly: '{new_product.Name}'"
 
+    # CatConstraintType (same enum as the sketcher): Reference (fix) = 0,
+    # Distance (offset) = 1, On (coincidence) = 2, Angle = 6.
+    _CST_FIX = 0
+    _CST_OFFSET = 1
+    _CST_COINCIDENCE = 2
+    _CST_ANGLE = 6
+
+    @staticmethod
+    def _element_reference(product: Any, component_name: str, element: str) -> Any:
+        """Reference to a geometry element of a component instance.
+
+        Assembly constraints take References resolved from the root product
+        by name: "<Root>/<Instance>/!<element path>", e.g. "!xy plane" or
+        "!KinGeo/Line.1" (the route field-verified for DMU joints on B30).
+        """
+        component = product.Products.Item(component_name)
+        element = element.strip().lstrip("/!")
+        path = f"{product.Name}/{component.Name}/!{element}"
+        try:
+            return product.CreateReferenceFromName(path)
+        except Exception as error:
+            raise RuntimeError(
+                f"Cannot resolve element '{element}' on component '{component_name}' "
+                f"(reference path '{path}'): {error}. Use an origin plane ('xy plane', "
+                "'yz plane', 'zx plane') or wireframe in a geometrical set "
+                "('GeoSet/Line.1'), spelled exactly as in the specification tree."
+            ) from error
+
+    def _element_pair(self, product: Any, args: dict[str, Any], kind: str) -> tuple[Any, Any]:
+        missing = [key for key in ("element1", "element2") if not args.get(key)]
+        if missing:
+            raise ValueError(
+                f"{kind} constraint requires 'element1' and 'element2': the geometry "
+                "elements to relate on each component (e.g. 'xy plane', 'KinGeo/Line.1'). "
+                "To lock a whole component in place use catia_fix_constraint."
+            )
+        return (
+            self._element_reference(product, args["component1"], args["element1"]),
+            self._element_reference(product, args["component2"], args["element2"]),
+        )
+
     def _fix_constraint(self, component_name: str) -> str:
         product = self.conn.get_active_product()
         constraints = product.Connections("CATIAConstraints")
 
         component = product.Products.Item(component_name)
-        cst = constraints.AddMonoEltCst(0, component)  # Fix constraint
-        cst.Name = f"Fix.{component_name}"
+        try:
+            # Documented form: a Reference to the instance itself.
+            path = f"{product.Name}/{component.Name}/!{product.Name}/{component.Name}/"
+            target = product.CreateReferenceFromName(path)
+            cst = constraints.AddMonoEltCst(self._CST_FIX, target)
+        except Exception:
+            cst = constraints.AddMonoEltCst(self._CST_FIX, component)
+        try:
+            cst.Name = f"Fix.{component_name}"
+        except Exception:
+            pass
 
         self.conn.refresh_display()
         return f"Fix constraint applied to '{component_name}'"
 
+    def _update_product(self, product: Any, cst: Any) -> str:
+        """Solve the assembly; report honestly when CATIA cannot."""
+        try:
+            product.Update()
+            return ""
+        except Exception as error:
+            return (
+                f" WARNING: constraint '{cst.Name}' was created but the assembly update "
+                f"failed ({error}); it may be over-constrained or unsolvable as defined."
+            )
+
     def _coincidence_constraint(self, args: dict[str, Any]) -> str:
         product = self.conn.get_active_product()
         constraints = product.Connections("CATIAConstraints")
+        ref1, ref2 = self._element_pair(product, args, "Coincidence")
 
-        comp1 = product.Products.Item(args["component1"])
-        comp2 = product.Products.Item(args["component2"])
-
-        cst = constraints.AddBiEltCst(0, comp1, comp2)  # Coincidence
+        cst = constraints.AddBiEltCst(self._CST_COINCIDENCE, ref1, ref2)
+        note = self._update_product(product, cst)
         self.conn.refresh_display()
         return (
-            f"Coincidence constraint created between "
-            f"'{args['component1']}' and '{args['component2']}'"
+            f"Coincidence constraint '{cst.Name}' created between "
+            f"'{args['component1']}' ({args['element1']}) and "
+            f"'{args['component2']}' ({args['element2']}).{note}"
         )
 
     def _offset_constraint(self, args: dict[str, Any]) -> str:
         product = self.conn.get_active_product()
         constraints = product.Connections("CATIAConstraints")
+        ref1, ref2 = self._element_pair(product, args, "Offset")
 
-        comp1 = product.Products.Item(args["component1"])
-        comp2 = product.Products.Item(args["component2"])
-
-        cst = constraints.AddBiEltCst(1, comp1, comp2)  # Offset
+        cst = constraints.AddBiEltCst(self._CST_OFFSET, ref1, ref2)
         cst.Dimension.Value = args["offset"]
-
+        note = self._update_product(product, cst)
         self.conn.refresh_display()
         return (
-            f"Offset constraint: {args['offset']} mm between "
-            f"'{args['component1']}' and '{args['component2']}'"
+            f"Offset constraint '{cst.Name}': {args['offset']} mm between "
+            f"'{args['component1']}' ({args['element1']}) and "
+            f"'{args['component2']}' ({args['element2']}).{note}"
         )
 
     def _angle_constraint(self, args: dict[str, Any]) -> str:
         product = self.conn.get_active_product()
         constraints = product.Connections("CATIAConstraints")
+        ref1, ref2 = self._element_pair(product, args, "Angle")
 
-        comp1 = product.Products.Item(args["component1"])
-        comp2 = product.Products.Item(args["component2"])
-
-        cst = constraints.AddBiEltCst(2, comp1, comp2)  # Angle
+        cst = constraints.AddBiEltCst(self._CST_ANGLE, ref1, ref2)
         cst.Dimension.Value = args["angle"]
-
+        note = self._update_product(product, cst)
         self.conn.refresh_display()
         return (
-            f"Angle constraint: {args['angle']}° between "
-            f"'{args['component1']}' and '{args['component2']}'"
+            f"Angle constraint '{cst.Name}': {args['angle']} deg between "
+            f"'{args['component1']}' ({args['element1']}) and "
+            f"'{args['component2']}' ({args['element2']}).{note}"
         )
 
     def _move_component(self, args: dict[str, Any]) -> str:
