@@ -1,7 +1,7 @@
 """Kinematics tools for CATIA V5.
 
-DMU Kinematics: create Revolute joints between assembly components and
-drive them through angle commands.
+DMU Kinematics: create Revolute and Prismatic joints between assembly
+components and drive them through angle or length commands.
 
 Proven pathway (live-verified against CATIA V5 B30):
 - Joint references MUST resolve to standalone wireframe geometry (points /
@@ -10,9 +10,10 @@ Proven pathway (live-verified against CATIA V5 B30):
 - References are resolved from the ROOT ReferenceProduct via
   CreateReferenceFromName("{RootName}/{InstanceName}/!{ElementPath}").
   Origin planes are addressed as "!xy plane", "!yz plane", "!zx plane".
-- AddJoint argument order for a Revolute joint is
-  [Line1, Line2, Plane1, Plane2], where Line1 is constrained normal to
-  Plane1 and Line2 normal to Plane2.
+- AddJoint argument order for both Revolute and Prismatic joints is
+  [Line1, Line2, Plane1, Plane2]:
+  - Revolute: Line1 is normal to Plane1 and Line2 is normal to Plane2.
+  - Prismatic: Line1 lies in (or parallel to) Plane1 and Line2 in Plane2.
 - pywin32 sometimes wraps AddJoint / AddCommand results in a 1-tuple;
   results are unwrapped before use.
 """
@@ -27,14 +28,9 @@ from catia_mcp.connection import CATIAConnection
 REVOLUTE_TYPE = "CATKinRevoluteJoint"
 PRISMATIC_TYPE = "CATKinPrismaticJoint"
 ANGLE_CMD_TYPE = "CATKinAngleCmd"
+LENGTH_CMD_TYPE = "CATKinLengthCmd"
 
 VALID_PLANES = ("xy plane", "yz plane", "zx plane")
-
-# Implemented but not exposed: on V5-6R2020 AddJoint rejects the prismatic
-# reference set on every plane orientation (live report in PR #15). The code
-# stays for whoever finds the working reference recipe; agents must not be
-# offered a tool that is known to fail.
-NOT_EXPOSED = frozenset({"catia_kin_create_prismatic_joint"})
 
 
 def _unwrap(ret: Any) -> Any:
@@ -79,6 +75,52 @@ def _com_desc(e: Exception) -> str:
     return str(e)[:200]
 
 
+def _joint_input_schema(
+    line_desc: str, plane_desc: str, cmd_name: str, cmd_desc: str
+) -> dict[str, Any]:
+    """Build the shared JSON schema for line+plane kinematics joints."""
+    return {
+        "type": "object",
+        "properties": {
+            "component_a": {
+                "type": "string",
+                "description": (
+                    "Instance name of the first component "
+                    "(becomes the mechanism FixedPart unless "
+                    "fixed_component overrides it)"
+                ),
+            },
+            "component_b": {
+                "type": "string",
+                "description": "Instance name of the second component",
+            },
+            "line_element": {
+                "type": "string",
+                "description": line_desc,
+                "default": "KinGeo/Line.1",
+            },
+            "plane_element": {
+                "type": "string",
+                "enum": list(VALID_PLANES),
+                "description": plane_desc,
+                "default": "xy plane",
+            },
+            "fixed_component": {
+                "type": "string",
+                "description": (
+                    "Component to assign as the mechanism FixedPart. "
+                    "Defaults to component_a."
+                ),
+            },
+            cmd_name: {
+                "type": "number",
+                "description": cmd_desc,
+            },
+        },
+        "required": ["component_a", "component_b"],
+    }
+
+
 class KinematicsTools:
     """Tools for DMU Kinematics (mechanisms, joints, commands) in CATIA V5."""
 
@@ -88,10 +130,7 @@ class KinematicsTools:
     # ── Tool definitions ──────────────────────────────────────────────
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
-        """Tools exposed to MCP clients (see NOT_EXPOSED)."""
-        return [d for d in self._all_tool_definitions() if d["name"] not in NOT_EXPOSED]
-
-    def _all_tool_definitions(self) -> list[dict[str, Any]]:
+        """Return all exposed DMU Kinematics tool definitions."""
         return [
             {
                 "name": "catia_kin_create_revolute_joint",
@@ -106,58 +145,24 @@ class KinematicsTools:
                     "Idempotent: if a Revolute joint already exists in the "
                     "assembly, its state is reported and nothing is duplicated."
                 ),
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "component_a": {
-                            "type": "string",
-                            "description": (
-                                "Instance name of the first component "
-                                "(becomes the mechanism FixedPart unless "
-                                "fixed_component overrides it)"
-                            ),
-                        },
-                        "component_b": {
-                            "type": "string",
-                            "description": "Instance name of the second component",
-                        },
-                        "line_element": {
-                            "type": "string",
-                            "description": (
-                                "Path of the rotation-axis line inside each part, "
-                                "as addressed after '!' (geoset/element). "
-                                "Must exist identically in BOTH parts. "
-                                "Example: 'KinGeo/Line.1'"
-                            ),
-                            "default": "KinGeo/Line.1",
-                        },
-                        "plane_element": {
-                            "type": "string",
-                            "enum": list(VALID_PLANES),
-                            "description": (
-                                "Origin plane the axis line is normal to "
-                                "(identical in both parts)"
-                            ),
-                            "default": "xy plane",
-                        },
-                        "fixed_component": {
-                            "type": "string",
-                            "description": (
-                                "Component to assign as the mechanism FixedPart. "
-                                "Defaults to component_a."
-                            ),
-                        },
-                        "command_angle_deg": {
-                            "type": "number",
-                            "description": (
-                                "Optional: also create an Angle command "
-                                "(CATKinAngleCmd) on the joint and drive it to "
-                                "this angle in degrees."
-                            ),
-                        },
-                    },
-                    "required": ["component_a", "component_b"],
-                },
+                "inputSchema": _joint_input_schema(
+                    line_desc=(
+                        "Path of the rotation-axis line inside each part, "
+                        "as addressed after '!' (geoset/element). "
+                        "Must exist identically in BOTH parts. "
+                        "Example: 'KinGeo/Line.1'"
+                    ),
+                    plane_desc=(
+                        "Origin plane the axis line is normal to "
+                        "(identical in both parts)"
+                    ),
+                    cmd_name="command_angle_deg",
+                    cmd_desc=(
+                        "Optional: also create an Angle command "
+                        "(CATKinAngleCmd) on the joint and drive it to "
+                        "this angle in degrees."
+                    ),
+                ),
             },
             {
                 "name": "catia_kin_create_prismatic_joint",
@@ -167,54 +172,30 @@ class KinematicsTools:
                     "Mechanism or creating one. The translation axis must be "
                     "standalone wireframe geometry inside a geometrical set of "
                     "each part (e.g. a line named 'Line.1' in geoset 'KinGeo'); "
-                    "sketch-embedded elements are rejected by CATIA. "
-                    "Idempotent: if a Prismatic joint already exists in the "
-                    "assembly, its state is reported and nothing is duplicated."
+                    "sketch-embedded elements are rejected by CATIA. The line "
+                    "must lie in (or be parallel to) the chosen origin plane in "
+                    "each part. Idempotent: if a Prismatic joint already exists "
+                    "in the assembly, its state is reported and nothing is "
+                    "duplicated."
                 ),
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "component_a": {
-                            "type": "string",
-                            "description": (
-                                "Instance name of the first component "
-                                "(becomes the mechanism FixedPart unless "
-                                "fixed_component overrides it)"
-                            ),
-                        },
-                        "component_b": {
-                            "type": "string",
-                            "description": "Instance name of the second component",
-                        },
-                        "line_element": {
-                            "type": "string",
-                            "description": (
-                                "Path of the translation-axis line inside each "
-                                "part, as addressed after '!'. Must exist "
-                                "identically in BOTH parts. "
-                                "Example: 'KinGeo/Line.1'"
-                            ),
-                            "default": "KinGeo/Line.1",
-                        },
-                        "plane_element": {
-                            "type": "string",
-                            "enum": list(VALID_PLANES),
-                            "description": (
-                                "Origin plane paired with the translation axis "
-                                "(identical in both parts)"
-                            ),
-                            "default": "xy plane",
-                        },
-                        "fixed_component": {
-                            "type": "string",
-                            "description": (
-                                "Component to assign as the mechanism FixedPart. "
-                                "Defaults to component_a."
-                            ),
-                        },
-                    },
-                    "required": ["component_a", "component_b"],
-                },
+                "inputSchema": _joint_input_schema(
+                    line_desc=(
+                        "Path of the translation-axis line inside each part, "
+                        "as addressed after '!' (geoset/element). Must exist "
+                        "identically in BOTH parts and lie in plane_element. "
+                        "Example: 'KinGeo/Line.1'"
+                    ),
+                    plane_desc=(
+                        "Origin plane containing (or parallel to) the "
+                        "translation axis (identical in both parts)"
+                    ),
+                    cmd_name="command_length_mm",
+                    cmd_desc=(
+                        "Optional: also create a Length command "
+                        "(CATKinLengthCmd) on the joint and drive it to "
+                        "this offset in mm."
+                    ),
+                ),
             },
             {
                 "name": "catia_kin_get_mechanism_info",
@@ -229,19 +210,40 @@ class KinematicsTools:
                 "name": "catia_kin_drive_mechanism",
                 "description": (
                     "Drive the single-command mechanism of the active assembly "
-                    "to a given angle (degrees) via PutCommandValues and return "
-                    "the command's CurrentValue read-back. Requires exactly one "
+                    "to a target value (degrees for CATKinAngleCmd, mm for "
+                    "CATKinLengthCmd) via PutCommandValues and return the "
+                    "command's CurrentValue read-back. Requires exactly one "
                     "command in the mechanism."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        "value": {
+                            "type": "number",
+                            "description": (
+                                "Target command value: degrees for an angle "
+                                "command (CATKinAngleCmd) or mm for a length "
+                                "command (CATKinLengthCmd)."
+                            ),
+                        },
+                        "length_mm": {
+                            "type": "number",
+                            "description": (
+                                "Target offset in mm (alias for value on length commands)."
+                            ),
+                        },
                         "angle_deg": {
                             "type": "number",
-                            "description": "Target angle in degrees",
+                            "description": (
+                                "Target angle in degrees (alias for value on angle commands)."
+                            ),
                         },
                     },
-                    "required": ["angle_deg"],
+                    "anyOf": [
+                        {"required": ["value"]},
+                        {"required": ["length_mm"]},
+                        {"required": ["angle_deg"]},
+                    ],
                 },
             },
         ]
@@ -249,9 +251,23 @@ class KinematicsTools:
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
         match tool_name:
             case "catia_kin_create_revolute_joint":
-                return self._create_revolute(arguments)
+                return self._create_joint(
+                    arguments,
+                    joint_type=REVOLUTE_TYPE,
+                    label="Revolute",
+                    cmd_type=ANGLE_CMD_TYPE,
+                    cmd_arg="command_angle_deg",
+                    unit_suffix="deg",
+                )
             case "catia_kin_create_prismatic_joint":
-                return self._create_prismatic(arguments)
+                return self._create_joint(
+                    arguments,
+                    joint_type=PRISMATIC_TYPE,
+                    label="Prismatic",
+                    cmd_type=LENGTH_CMD_TYPE,
+                    cmd_arg="command_length_mm",
+                    unit_suffix="mm",
+                )
             case "catia_kin_get_mechanism_info":
                 return self._mechanism_info()
             case "catia_kin_drive_mechanism":
@@ -308,8 +324,10 @@ class KinematicsTools:
                 continue
         return out
 
-    def _find_existing_revolute(self, root: Any) -> tuple[Any | None, Any | None]:
-        """Return (mechanism, joint) for the first existing Revolute joint."""
+    def _find_existing_joint(
+        self, root: Any, joint_type: str
+    ) -> tuple[Any | None, Any | None]:
+        """Return (mechanism, joint) for the first existing joint of joint_type."""
         for mech in self._iter_mechanisms(root):
             try:
                 joints = mech.Joints
@@ -322,25 +340,7 @@ class KinematicsTools:
                     jtype = joint.Type
                 except Exception:
                     continue
-                if jtype == REVOLUTE_TYPE:
-                    return mech, joint
-        return None, None
-
-    def _find_existing_prismatic(self, root: Any) -> tuple[Any | None, Any | None]:
-        """Return (mechanism, joint) for the first existing Prismatic joint."""
-        for mech in self._iter_mechanisms(root):
-            try:
-                joints = mech.Joints
-                count = joints.Count
-            except Exception:
-                continue
-            for i in range(1, count + 1):
-                try:
-                    joint = joints.Item(i)
-                    jtype = joint.Type
-                except Exception:
-                    continue
-                if jtype == PRISMATIC_TYPE:
+                if jtype == joint_type:
                     return mech, joint
         return None, None
 
@@ -359,9 +359,19 @@ class KinematicsTools:
             "nb_commands": self._safe_attr(mech, "NbCommands"),
         }
 
-    # ── Tool: create revolute joint ───────────────────────────────────
+    # ── Shared joint creation (Revolute / Prismatic) ──────────────────
 
-    def _create_revolute(self, args: dict[str, Any]) -> str:
+    def _create_joint(
+        self,
+        args: dict[str, Any],
+        *,
+        joint_type: str,
+        label: str,
+        cmd_type: str,
+        cmd_arg: str,
+        unit_suffix: str,
+    ) -> str:
+        """Create a Revolute or Prismatic joint via [Line1, Line2, Plane1, Plane2]."""
         root = self.conn.get_active_product()
         rrp = root.ReferenceProduct
         rname = rrp.Name
@@ -377,141 +387,7 @@ class KinematicsTools:
                 f"plane_element must be one of {VALID_PLANES}, got '{plane_el}'"
             )
 
-        # Idempotency: report an existing Revolute joint instead of duplicating.
-        existing_mech, existing_joint = self._find_existing_revolute(root)
-        if existing_joint is not None:
-            result = {
-                "success": True,
-                "already_existed": True,
-                "mechanism": self._mech_summary(existing_mech),
-                "joint": {
-                    "name": self._safe_attr(existing_joint, "Name"),
-                    "type": REVOLUTE_TYPE,
-                },
-                "components": {"a": in_a, "b": in_b},
-                "message": (
-                    "A Revolute joint already exists in this assembly; "
-                    "nothing was created."
-                ),
-            }
-            return json.dumps(result, indent=2, ensure_ascii=False)
-
-        # Design mode keeps kinematics solving reliable.
-        try:
-            root.ApplyWorkMode(0)
-        except Exception:
-            pass
-
-        # Reuse the first existing mechanism, otherwise create one.
-        mechs = self._iter_mechanisms(root)
-        if mechs:
-            mech = mechs[0]
-            mech_created = False
-        else:
-            mech = _dyn(root.GetTechnologicalObject("Mechanisms").Add())
-            mech_created = True
-
-        fixed_name = args.get("fixed_component") or args["component_a"]
-        if mech_created or args.get("fixed_component"):
-            fixed_comp = self._resolve_component(root, fixed_name)
-            mech.FixedPart = fixed_comp
-
-        # Proven reference recipe: standalone wireframe resolved from the
-        # ROOT ReferenceProduct. Order: Line1, Line2, Plane1, Plane2.
-        ref_paths = {
-            "line_a": f"{rname}/{in_a}/!{line_el}",
-            "line_b": f"{rname}/{in_b}/!{line_el}",
-            "plane_a": f"{rname}/{in_a}/!{plane_el}",
-            "plane_b": f"{rname}/{in_b}/!{plane_el}",
-        }
-        try:
-            la = rrp.CreateReferenceFromName(ref_paths["line_a"])
-            lb = rrp.CreateReferenceFromName(ref_paths["line_b"])
-            pa = rrp.CreateReferenceFromName(ref_paths["plane_a"])
-            pb = rrp.CreateReferenceFromName(ref_paths["plane_b"])
-        except Exception as e:
-            raise RuntimeError(
-                f"Failed to resolve joint references. Ensure '{line_el}' is "
-                f"standalone wireframe geometry in a geometrical set of both "
-                f"parts and the plane is an origin plane. Details: {_com_desc(e)}"
-            ) from e
-
-        try:
-            ret = mech.AddJoint(REVOLUTE_TYPE, [la, lb, pa, pb])
-        except Exception as e:
-            raise RuntimeError(
-                f"AddJoint({REVOLUTE_TYPE}) failed: {_com_desc(e)}"
-            ) from e
-        joint = _unwrap(ret)
-        # The object returned by AddJoint may not expose .Name immediately;
-        # read the canonical name back from the Joints collection instead.
-        joint_name = self._safe_attr(joint, "Name")
-        if not joint_name:
-            try:
-                joint_name = mech.Joints.Item(mech.Joints.Count).Name
-            except Exception:
-                joint_name = None
-
-        # Optional angle command + initial drive.
-        command_info: dict[str, Any] | None = None
-        angle = args.get("command_angle_deg")
-        if angle is not None:
-            try:
-                cmd = _unwrap(mech.AddCommand(ANGLE_CMD_TYPE, joint))
-            except Exception as e:
-                raise RuntimeError(
-                    f"AddCommand({ANGLE_CMD_TYPE}) failed: {_com_desc(e)}"
-                ) from e
-            mech.PutCommandValues((float(angle),))
-            current = self._safe_attr(cmd, "CurrentValue")
-            try:
-                current = float(current)
-            except (TypeError, ValueError):
-                current = None
-            command_info = {
-                "name": self._safe_attr(cmd, "Name"),
-                "type": ANGLE_CMD_TYPE,
-                "commanded_deg": float(angle),
-                "current_value_deg": current,
-            }
-
-        self.conn.refresh_display()
-
-        result = {
-            "success": True,
-            "already_existed": False,
-            "mechanism_created": mech_created,
-            "mechanism": self._mech_summary(mech),
-            "joint": {
-                "name": joint_name,
-                "type": REVOLUTE_TYPE,
-            },
-            "components": {"a": in_a, "b": in_b, "fixed_part": fixed_name},
-            "references": ref_paths,
-            "command": command_info,
-        }
-        return json.dumps(result, indent=2, ensure_ascii=False)
-
-    # ── Tool: create prismatic joint ──────────────────────────────────
-
-    def _create_prismatic(self, args: dict[str, Any]) -> str:
-        """Create a Prismatic joint using the proven standalone-reference path."""
-        root = self.conn.get_active_product()
-        rrp = root.ReferenceProduct
-        rname = rrp.Name
-
-        comp_a = self._resolve_component(root, args["component_a"])
-        comp_b = self._resolve_component(root, args["component_b"])
-        in_a, in_b = comp_a.Name, comp_b.Name
-
-        line_el = self._clean_element(args.get("line_element", "KinGeo/Line.1"))
-        plane_el = self._clean_element(args.get("plane_element", "xy plane"))
-        if plane_el not in VALID_PLANES:
-            raise RuntimeError(
-                f"plane_element must be one of {VALID_PLANES}, got '{plane_el}'"
-            )
-
-        existing_mech, existing_joint = self._find_existing_prismatic(root)
+        existing_mech, existing_joint = self._find_existing_joint(root, joint_type)
         if existing_joint is not None:
             return json.dumps(
                 {
@@ -520,11 +396,11 @@ class KinematicsTools:
                     "mechanism": self._mech_summary(existing_mech),
                     "joint": {
                         "name": self._safe_attr(existing_joint, "Name"),
-                        "type": PRISMATIC_TYPE,
+                        "type": joint_type,
                     },
                     "components": {"a": in_a, "b": in_b},
                     "message": (
-                        "A Prismatic joint already exists in this assembly; "
+                        f"A {label} joint already exists in this assembly; "
                         "nothing was created."
                     ),
                 },
@@ -532,6 +408,7 @@ class KinematicsTools:
                 ensure_ascii=False,
             )
 
+        # Design mode keeps kinematics solving reliable.
         try:
             root.ApplyWorkMode(0)
         except Exception:
@@ -549,8 +426,8 @@ class KinematicsTools:
         if mech_created or args.get("fixed_component"):
             mech.FixedPart = self._resolve_component(root, fixed_name)
 
-        # CATIA Prismatic consumes paired line/plane references:
-        # [Line1, Plane1, Line2, Plane2].
+        # Both CATKinRevoluteJoint and CATKinPrismaticJoint take
+        # [Line1, Line2, Plane1, Plane2] resolved from the root ReferenceProduct.
         ref_paths = {
             "line_a": f"{rname}/{in_a}/!{line_el}",
             "line_b": f"{rname}/{in_b}/!{line_el}",
@@ -570,10 +447,10 @@ class KinematicsTools:
             ) from e
 
         try:
-            joint = _unwrap(mech.AddJoint(PRISMATIC_TYPE, [la, pa, lb, pb]))
+            joint = _unwrap(mech.AddJoint(joint_type, [la, lb, pa, pb]))
         except Exception as e:
             raise RuntimeError(
-                f"AddJoint({PRISMATIC_TYPE}) failed: {_com_desc(e)}"
+                f"AddJoint({joint_type}) failed: {_com_desc(e)}"
             ) from e
 
         joint_name = self._safe_attr(joint, "Name")
@@ -583,6 +460,28 @@ class KinematicsTools:
             except Exception:
                 joint_name = None
 
+        command_info: dict[str, Any] | None = None
+        cmd_val = args.get(cmd_arg)
+        if cmd_val is not None:
+            try:
+                cmd = _unwrap(mech.AddCommand(cmd_type, joint))
+            except Exception as e:
+                raise RuntimeError(
+                    f"AddCommand({cmd_type}) failed: {_com_desc(e)}"
+                ) from e
+            mech.PutCommandValues((float(cmd_val),))
+            current = self._safe_attr(cmd, "CurrentValue")
+            try:
+                current = float(current)
+            except (TypeError, ValueError):
+                current = None
+            command_info = {
+                "name": self._safe_attr(cmd, "Name"),
+                "type": cmd_type,
+                f"commanded_{unit_suffix}": float(cmd_val),
+                f"current_value_{unit_suffix}": current,
+            }
+
         self.conn.refresh_display()
         return json.dumps(
             {
@@ -590,9 +489,10 @@ class KinematicsTools:
                 "already_existed": False,
                 "mechanism_created": mech_created,
                 "mechanism": self._mech_summary(mech),
-                "joint": {"name": joint_name, "type": PRISMATIC_TYPE},
+                "joint": {"name": joint_name, "type": joint_type},
                 "components": {"a": in_a, "b": in_b, "fixed_part": fixed_name},
                 "references": ref_paths,
+                "command": command_info,
             },
             indent=2,
             ensure_ascii=False,
@@ -667,7 +567,8 @@ class KinematicsTools:
         if not mechs:
             raise RuntimeError(
                 "No mechanism in the active assembly. Create a joint first "
-                "with catia_kin_create_revolute_joint."
+                "with catia_kin_create_revolute_joint or "
+                "catia_kin_create_prismatic_joint."
             )
         mech = mechs[0]
 
@@ -675,26 +576,41 @@ class KinematicsTools:
         if nb_cmds != 1:
             raise RuntimeError(
                 f"catia_kin_drive_mechanism expects exactly 1 command in the "
-                f"mechanism, found {nb_cmds}. Use command_angle_deg when "
-                f"creating the joint to add an Angle command."
+                f"mechanism, found {nb_cmds}. Use command_angle_deg or "
+                f"command_length_mm when creating the joint to add a command."
             )
 
-        angle = float(args["angle_deg"])
-        mech.PutCommandValues((angle,))
+        raw = args.get("value")
+        if raw is None:
+            raw = args.get("length_mm")
+        if raw is None:
+            raw = args.get("angle_deg")
+        if raw is None:
+            raise ValueError("Provide one of 'value', 'length_mm', or 'angle_deg'.")
+        val = float(raw)
+        mech.PutCommandValues((val,))
 
         current: Any = None
+        cmd_type: str | None = None
         try:
             cmd = mech.Commands.Item(1)
-            current = self._safe_attr(cmd, "CurrentValue")
-            current = float(current)
+            cmd_type = self._safe_attr(cmd, "Type")
+            current = float(self._safe_attr(cmd, "CurrentValue"))
         except Exception:
             pass
 
-        result = {
+        self.conn.refresh_display()
+
+        unit = "mm" if cmd_type == LENGTH_CMD_TYPE else "deg"
+        result: dict[str, Any] = {
             "success": True,
             "mechanism": self._safe_attr(mech, "Name"),
-            "commanded_deg": angle,
-            "current_value_deg": current,
+            "command_type": cmd_type,
+            "unit": unit,
+            "commanded_value": val,
+            "current_value": current,
+            f"commanded_{unit}": val,
+            f"current_value_{unit}": current,
             "nb_joints": self._safe_attr(mech, "NbJoints"),
             "nb_dof": self._safe_attr(mech, "NbDof"),
         }

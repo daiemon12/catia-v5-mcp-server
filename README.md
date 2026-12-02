@@ -14,7 +14,7 @@ The first open-source MCP server for CATIA V5. Drive parametric CAD modeling, me
 
 ## What it does
 
-This MCP server exposes **101 tools** that let an AI agent:
+This MCP server exposes **102 tools** that let an AI agent:
 
 - **Create and manage documents** — new Part, Product (assembly), open, save, close
 - **2D Sketching** — lines, rectangles, circles, arcs, splines, points, constraints
@@ -23,7 +23,7 @@ This MCP server exposes **101 tools** that let an AI agent:
 - **Assembly** — add components, Fix/Coincidence/Offset/Angle constraints, move/rotate
 - **Measurement** — distance, inertia, bounding box, parameters
 - **Knowledgeware** — user parameters, formulas, design tables, relations
-- **Kinematics** — DMU revolute joints, mechanism inspection and driving (needs the DMU Kinematics license)
+- **Kinematics** — DMU revolute and prismatic joints, mechanism inspection and driving (needs the DMU Kinematics license)
 - **Export** — STEP, IGES, STL, 3DXML, VRML, screenshots
 - **View control** — set standard views, fit all, capture screenshots
 - **Drafting** — Drawing documents, generative views (axis- or face-driven), projection/section/detail views, 3D-driven dimensions, text and tables (experimental, field-contributed)
@@ -301,7 +301,7 @@ catia-v5-mcp-server/
 │       ├── measurement.py   # Measurement & analysis (6 tools)
 │       ├── drawing.py       # Drafting: drawings, views, dimensions, text & tables (11 tools)
 │       ├── knowledge.py     # Knowledgeware: parameters, formulas, design tables (5 tools)
-│       ├── kinematics.py    # DMU Kinematics: revolute joints, mechanisms (3 tools)
+│       ├── kinematics.py    # DMU Kinematics: revolute & prismatic joints, mechanisms (4 tools)
 │       ├── diagnostics.py   # Installation diagnostics (1 tool)
 │       └── export.py        # Export & view control (4 tools)
 ├── pyproject.toml
@@ -467,15 +467,16 @@ CATIA V5 Application
 | `catia_delete_relation` | Delete a relation by name |
 | `catia_create_design_table` | Create a design table from a sheet and associate parameters |
 
-### Kinematics Tools (3)
+### Kinematics Tools (4)
 
 Requires the **DMU Kinematics license**. Live-verified on V5-6R2020 (B30).
 
 | Tool | Purpose | Preconditions |
 |---|---|---|
 | `catia_kin_create_revolute_joint` | Create a revolute joint between two components, with an optional angle command | Both parts contain the same standalone wireframe axis line in a geometrical set (for example `KinGeo/Line.1`), normal to the chosen origin plane. Sketch-embedded elements are rejected by CATIA |
+| `catia_kin_create_prismatic_joint` | Create a prismatic joint between two components, with an optional length command (`CATKinLengthCmd`) | Both parts contain the same standalone wireframe axis line in a geometrical set (for example `KinGeo/Line.1`), lying in (or parallel to) the chosen origin plane. Sketch-embedded elements are rejected by CATIA |
 | `catia_kin_get_mechanism_info` | List mechanisms, joints, commands, degrees of freedom and the fixed part | An assembly with DMU mechanisms. Read-only |
-| `catia_kin_drive_mechanism` | Drive the mechanism to an angle and return the read-back value | Exactly one command in the mechanism |
+| `catia_kin_drive_mechanism` | Drive the mechanism to a target angle (deg) or length (mm) and return the read-back value | Exactly one command in the mechanism |
 
 ![Mechanism driven to 90 degrees](docs/images/kinematics_assembly_90deg.png)
 
