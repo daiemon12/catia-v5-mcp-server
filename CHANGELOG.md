@@ -5,6 +5,11 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **Features were always created in PartBody**: `get_active_part_body`
+  now returns the body that is in work, whether the in-work object is a
+  body, a feature or a sketch inside it; a geometrical set still falls back
+  to PartBody. Live-verified on V5-6R2020 (B30): a pad lands in `Body.2`
+  when it is in work. Contributed by @vigneshwarvignesh0-commits in #17.
 - **Assembly constraints ignored their geometry elements** (field report on
   V5R21, #18): `catia_coincidence_constraint` accepted `element1`/`element2`
   but passed the whole components, locking them together, and used wrong
