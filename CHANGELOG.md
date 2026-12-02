@@ -58,6 +58,11 @@ All notable changes to this project are documented here.
   dialog; if CATIA cannot recover, terminate CNEXT and restart the MCP process.
 
 ### Added
+- **Prismatic joint support in DMU Kinematics (102 tools total)**:
+  re-enabled `catia_kin_create_prismatic_joint` with the live-verified
+  `[Line1, Line2, Plane1, Plane2]` reference order (axis line lying in the
+  paired origin plane), optional `command_length_mm` (`CATKinLengthCmd`), and
+  length/value support (`value` / `length_mm`) in `catia_kin_drive_mechanism`.
 - **DMU Kinematics module (101 tools total)**: `catia_kin_create_revolute_joint`
   (with an optional angle command), `catia_kin_get_mechanism_info` and
   `catia_kin_drive_mechanism`, through `GetTechnologicalObject("Mechanisms")`.
