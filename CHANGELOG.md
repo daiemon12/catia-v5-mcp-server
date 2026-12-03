@@ -63,6 +63,11 @@ All notable changes to this project are documented here.
   dialog; if CATIA cannot recover, terminate CNEXT and restart the MCP process.
 
 ### Added
+- **Part Design Body management and Boolean tools (110 tools total)**:
+  added `catia_create_body`, `catia_set_active_body`, `catia_list_bodies`
+  (also exposed in read-only mode), and `catia_boolean_add`,
+  `catia_boolean_remove`, `catia_boolean_intersect`, `catia_boolean_assemble`,
+  `catia_boolean_union_trim` targeting the specified or active body.
 - **Prismatic joint support in DMU Kinematics (102 tools total)**:
   re-enabled `catia_kin_create_prismatic_joint` with the live-verified
   `[Line1, Line2, Plane1, Plane2]` reference order (axis line lying in the

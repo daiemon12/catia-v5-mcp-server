@@ -87,6 +87,7 @@ READ_ONLY_TOOLS = frozenset(
         "catia_get_bounding_box",
         "catia_measure_distance",
         "catia_list_features",
+        "catia_list_bodies",
         "catia_list_faces",
         "catia_list_edges",
         "catia_list_relations",
