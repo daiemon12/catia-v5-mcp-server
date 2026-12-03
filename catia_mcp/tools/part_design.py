@@ -1,7 +1,8 @@
 """Part Design tools for CATIA V5.
 
 3D feature creation: Pad, Pocket, Fillet, Chamfer, Shaft, Groove, Hole,
-RectPattern, CircPattern, Mirror, Rib, Slot, Shell, Thickness, Draft.
+RectPattern, CircPattern, Mirror, Rib, Slot, Shell, Thickness, Draft,
+Body management, and Boolean operations.
 """
 
 from __future__ import annotations
@@ -10,7 +11,36 @@ import json
 import re
 from typing import Any
 
-from catia_mcp.connection import CATIAConnection
+from catia_mcp.connection import CATIAConnection, resolve_in_work_body
+
+_BOOLEAN_OPS: dict[str, tuple[str, str]] = {
+    "catia_boolean_add": ("AddNewAdd", "Add"),
+    "catia_boolean_remove": ("AddNewRemove", "Remove"),
+    "catia_boolean_intersect": ("AddNewIntersect", "Intersect"),
+    "catia_boolean_assemble": ("AddNewAssemble", "Assemble"),
+    "catia_boolean_union_trim": ("AddNewTrim", "Union Trim"),
+}
+
+
+def _boolean_schema(body_desc: str) -> dict[str, Any]:
+    """Build the shared JSON schema for Part Design Boolean tools."""
+    return {
+        "type": "object",
+        "properties": {
+            "body_name": {
+                "type": "string",
+                "description": body_desc,
+            },
+            "target_body": {
+                "type": "string",
+                "description": (
+                    "Name of the target body to modify. Defaults to the active "
+                    "Part Design body (via InWorkObject, falling back to PartBody)."
+                ),
+            },
+        },
+        "required": ["body_name"],
+    }
 
 
 def _set_prop(obj: Any, name: str, value: Any) -> bool:
@@ -516,9 +546,114 @@ class PartDesignTools:
                     },
                 },
             },
+            {
+                "name": "catia_boolean_add",
+                "description": (
+                    "Boolean Add (Union): merge the reference body into the target body. "
+                    "Requires two separate Part Design bodies. The target body becomes "
+                    "the InWorkObject."
+                ),
+                "inputSchema": _boolean_schema(
+                    "Name of the reference body to add into the target body (e.g. 'Body.2')."
+                ),
+            },
+            {
+                "name": "catia_boolean_remove",
+                "description": (
+                    "Boolean Remove (Cut): subtract the reference body's volume from the "
+                    "target body. Requires two separate Part Design bodies. The target "
+                    "body becomes the InWorkObject."
+                ),
+                "inputSchema": _boolean_schema(
+                    "Name of the reference body to remove from the target body (e.g. 'Body.2')."
+                ),
+            },
+            {
+                "name": "catia_boolean_intersect",
+                "description": (
+                    "Boolean Intersect: keep only the volume common to the target body and "
+                    "the reference body. Requires two separate Part Design bodies."
+                ),
+                "inputSchema": _boolean_schema(
+                    "Name of the reference body to intersect with the target body (e.g. 'Body.2')."
+                ),
+            },
+            {
+                "name": "catia_boolean_assemble",
+                "description": (
+                    "Boolean Assemble: assemble the reference body into the target body. "
+                    "Requires two separate Part Design bodies. The target body becomes "
+                    "the InWorkObject."
+                ),
+                "inputSchema": _boolean_schema(
+                    "Name of the reference body to assemble into the target body (e.g. 'Body.2')."
+                ),
+            },
+            {
+                "name": "catia_boolean_union_trim",
+                "description": (
+                    "Boolean Union Trim: union the reference body with the target body and "
+                    "trim overlapping volume. Requires two separate Part Design bodies."
+                ),
+                "inputSchema": _boolean_schema(
+                    "Name of the reference body to union-trim with the target body (e.g. 'Body.2')."
+                ),
+            },
+            {
+                "name": "catia_create_body",
+                "description": (
+                    "Create a new Part Design Body and set it as the active InWorkObject, "
+                    "so subsequent sketches and Part Design features are created inside it."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "description": (
+                                "Optional name for the new body (e.g. 'Body.2'). "
+                                "If omitted, CATIA assigns a default name."
+                            ),
+                        },
+                    },
+                },
+            },
+            {
+                "name": "catia_set_active_body",
+                "description": (
+                    "Set the active InWorkObject to an existing Part Design Body by name."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "body_name": {
+                            "type": "string",
+                            "description": (
+                                "Name of the Part Design Body to make active "
+                                "(e.g. 'PartBody', 'Body.2')."
+                            ),
+                        },
+                    },
+                    "required": ["body_name"],
+                },
+            },
+            {
+                "name": "catia_list_bodies",
+                "description": (
+                    "List all Part Design Bodies in the active part with their names, "
+                    "feature counts, and which one is currently active. Read-only."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        if tool_name in _BOOLEAN_OPS:
+            method_name, op_label = _BOOLEAN_OPS[tool_name]
+            return self._boolean_op(arguments, method_name, op_label)
         match tool_name:
             case "catia_pad":
                 return self._pad(arguments)
@@ -556,6 +691,12 @@ class PartDesignTools:
                 return self._list_faces(arguments.get("body_name"))
             case "catia_list_edges":
                 return self._list_edges()
+            case "catia_create_body":
+                return self._create_body(arguments)
+            case "catia_set_active_body":
+                return self._set_active_body(arguments)
+            case "catia_list_bodies":
+                return self._list_bodies()
             case _:
                 raise ValueError(f"Unknown part design tool: {tool_name}")
 
@@ -1457,3 +1598,102 @@ class PartDesignTools:
         if not edges:
             return "No edges found on the last feature"
         return json.dumps(edges, indent=2)
+
+    # ── Body management & Boolean operations ──────────────────────────
+
+    def _find_body_by_name(self, part: Any, body_name: str, *, role: str = "Body") -> Any:
+        """Resolve a Part Design Body by name from ``part.Bodies``."""
+        bodies = part.Bodies
+        for i in range(1, bodies.Count + 1):
+            body = bodies.Item(i)
+            if body.Name == body_name:
+                return body
+        available = ", ".join(str(bodies.Item(i).Name) for i in range(1, bodies.Count + 1))
+        raise RuntimeError(
+            f"{role} '{body_name}' not found. Available Part Design bodies: {available or 'none'}."
+        )
+
+    def _resolve_boolean_bodies(self, args: dict[str, Any]) -> tuple[Any, Any]:
+        """Resolve (target_body, reference_body) for a Boolean operation."""
+        part = self.conn.get_active_part()
+        reference_body = self._find_body_by_name(
+            part, args["body_name"], role="Reference body"
+        )
+        if args.get("target_body"):
+            target_body = self._find_body_by_name(
+                part, args["target_body"], role="Target body"
+            )
+        else:
+            target_body = self.conn.get_active_part_body()
+
+        if target_body.Name == reference_body.Name:
+            raise RuntimeError(
+                "Target body and reference body must be different. "
+                "A Boolean operation requires two separate bodies."
+            )
+        return target_body, reference_body
+
+    def _boolean_op(self, args: dict[str, Any], method_name: str, op_label: str) -> str:
+        """Execute a ShapeFactory Boolean operation after setting target InWorkObject."""
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        sf = part.ShapeFactory
+
+        target_body, reference_body = self._resolve_boolean_bodies(args)
+        part.InWorkObject = target_body
+
+        feature = getattr(sf, method_name)(reference_body)
+        part.UpdateObject(feature)
+        self.conn.refresh_display()
+        return (
+            f"Boolean {op_label} created: '{feature.Name}' "
+            f"({reference_body.Name} {op_label.lower()} into {target_body.Name})."
+        )
+
+    def _create_body(self, args: dict[str, Any]) -> str:
+        """Create a new Part Design Body and make it the active InWorkObject."""
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+
+        new_body = part.Bodies.Add()
+        if args.get("name"):
+            new_body.Name = args["name"]
+
+        part.InWorkObject = new_body
+        part.UpdateObject(new_body)
+        self.conn.refresh_display()
+        return (
+            f"Part Design Body created: '{new_body.Name}'. "
+            f"Active InWorkObject set to '{new_body.Name}'."
+        )
+
+    def _set_active_body(self, args: dict[str, Any]) -> str:
+        """Set the active InWorkObject to an existing Part Design Body by name."""
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        target = self._find_body_by_name(part, args["body_name"], role="Body")
+
+        part.InWorkObject = target
+        self.conn.refresh_display()
+        return f"Active InWorkObject set to Part Design Body '{target.Name}'."
+
+    def _list_bodies(self) -> str:
+        """List all Part Design Bodies with feature counts and active status."""
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        bodies = part.Bodies
+
+        active_body = resolve_in_work_body(part)
+        active_name = getattr(active_body, "Name", None) if active_body is not None else None
+
+        result = []
+        for i in range(1, bodies.Count + 1):
+            b = bodies.Item(i)
+            result.append({
+                "index": i,
+                "name": b.Name,
+                "feature_count": b.Shapes.Count,
+                "active": active_name is not None and b.Name == active_name,
+            })
+
+        return json.dumps(result, indent=2)

@@ -46,6 +46,39 @@ def _collection_contains_name(collection: Any, name: str) -> bool:
     return False
 
 
+def resolve_in_work_body(part: Any) -> Any | None:
+    """Return the Part Design Body owning ``part.InWorkObject``, or None."""
+    try:
+        in_work = part.InWorkObject
+    except Exception:
+        return None
+    if in_work is None:
+        return None
+
+    cur = in_work
+    for _ in range(5):
+        if cur is None or cur is part:
+            break
+        if _is_part_body(cur):
+            return cur
+        try:
+            cur = cur.Parent
+        except Exception:
+            break
+
+    try:
+        name = in_work.Name
+        bodies = part.Bodies
+        for i in range(1, bodies.Count + 1):
+            body = bodies.Item(i)
+            for attr in ("Shapes", "Sketches"):
+                if _collection_contains_name(getattr(body, attr, None), name):
+                    return body
+    except Exception:
+        pass
+    return None
+
+
 class CATIAConnection:
     """Manages connection to CATIA V5 via COM Automation."""
 
@@ -207,41 +240,8 @@ class CATIAConnection:
         the InWorkObject is a Geometrical Set (GSD) element or unset.
         """
         part = self.get_active_part()
-        try:
-            in_work = part.InWorkObject
-        except Exception:
-            return part.MainBody
-
-        if in_work is None:
-            return part.MainBody
-
-        # Walk InWorkObject -> (Shapes/Sketches) -> Body, handling Bodies
-        # directly as well as features/sketches with Parent references.
-        cur = in_work
-        for _ in range(5):
-            if cur is None or cur is part:
-                break
-            if _is_part_body(cur):
-                return cur
-            try:
-                cur = cur.Parent
-            except Exception:
-                break
-
-        # Fallback: scan each Body's Shapes and Sketches by name (useful when
-        # Parent is unavailable or wrapped in a COM proxy without Parent).
-        try:
-            name = in_work.Name
-            bodies = part.Bodies
-            for i in range(1, bodies.Count + 1):
-                body = bodies.Item(i)
-                for attr in ("Shapes", "Sketches"):
-                    if _collection_contains_name(getattr(body, attr, None), name):
-                        return body
-        except Exception:
-            pass
-
-        return part.MainBody
+        body = resolve_in_work_body(part)
+        return body if body is not None else part.MainBody
 
     def get_origin_elements(self) -> dict[str, Any]:
         """Get the origin planes (XY, YZ, ZX) from the active Part."""
