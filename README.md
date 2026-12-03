@@ -14,11 +14,11 @@ The first open-source MCP server for CATIA V5. Drive parametric CAD modeling, me
 
 ## What it does
 
-This MCP server exposes **110 tools** that let an AI agent:
+This MCP server exposes **111 tools** that let an AI agent:
 
 - **Create and manage documents** — new Part, Product (assembly), open, save, close
 - **2D Sketching** — lines, rectangles, circles, arcs, splines, points, constraints
-- **Part Design** — Pad, Pocket, Shaft, Groove, Fillet, Chamfer, Hole, Shell, Draft, Thickness, Patterns (rectangular/circular/user), Mirror, Body management, Boolean operations (Add, Remove, Intersect, Assemble, Union Trim)
+- **Part Design** — Pad, Pocket, Shaft, Groove, Fillet, Chamfer, Hole, Shell, Draft, Thickness, Split Solid, Patterns (rectangular/circular/user), Mirror, Body management, Boolean operations (Add, Remove, Intersect, Assemble, Union Trim)
 - **Generative Shape Design (GSD)** — 3D wireframe (points, lines, planes, splines, circles), Multi-sections Surface (loft), Sweep, Extrude, Revolve, Fill, Blend, Offset, Join, Split, Trim, Symmetry, ThickSurface/CloseSurface to solids
 - **Assembly** — add components, Fix/Coincidence/Offset/Angle constraints, move/rotate
 - **Measurement** — distance, inertia, bounding box, parameters
@@ -295,7 +295,7 @@ catia-v5-mcp-server/
 │       ├── __init__.py
 │       ├── document.py      # Document management (9 tools)
 │       ├── sketcher.py      # 2D Sketch tools (11 tools)
-│       ├── part_design.py   # 3D Part Design features, bodies & Booleans (26 tools)
+│       ├── part_design.py   # 3D Part Design features, bodies & Booleans (27 tools)
 │       ├── gsd.py           # Generative Shape Design — wireframe & surfaces (24 tools)
 │       ├── assembly.py      # Assembly/Product tools (9 tools)
 │       ├── measurement.py   # Measurement & analysis (6 tools)
@@ -362,7 +362,7 @@ CATIA V5 Application
 | `catia_sketch_constraint` | Add dimensional/geometric constraint |
 | `catia_sketch_get_geometry` | List sketch geometry elements |
 
-### Part Design Tools (26)
+### Part Design Tools (27)
 | Tool | Description |
 |------|-------------|
 | `catia_pad` | Pad (extrusion) |
@@ -379,6 +379,7 @@ CATIA V5 Application
 | `catia_shell` | Shell (hollow out) |
 | `catia_draft` | Draft angle |
 | `catia_thickness` | Thickness offset |
+| `catia_split_solid` | Split the active solid body with a plane or surface |
 | `catia_list_features` | List features in body |
 | `catia_delete_feature` | Delete a feature by name |
 | `catia_list_edges` | List edges of the final solid as indexed Edge.N names |

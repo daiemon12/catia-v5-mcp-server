@@ -490,6 +490,37 @@ class PartDesignTools:
                 },
             },
             {
+                "name": "catia_split_solid",
+                "description": (
+                    "Split the active solid body with a plane or surface, keeping "
+                    "material on one side ('positive' or 'negative') via AddNewSplit."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "splitting_element": {
+                            "type": "string",
+                            "description": (
+                                "Plane or surface in a geometrical set (e.g. 'Plane.1'), "
+                                "or an origin plane ('xy', 'yz', 'zx')."
+                            ),
+                        },
+                        "keep_side": {
+                            "type": "string",
+                            "description": (
+                                "Which side of the splitting element to KEEP relative to "
+                                "its normal (+Z for xy, +X for yz, +Y for zx): "
+                                "'positive' (default, catPositiveSide=0) or "
+                                "'negative' (catNegativeSide=1)."
+                            ),
+                            "enum": ["positive", "negative"],
+                            "default": "positive",
+                        },
+                    },
+                    "required": ["splitting_element"],
+                },
+            },
+            {
                 "name": "catia_delete_feature",
                 "description": (
                     "Delete a feature by name (e.g. 'Pocket.2') in any body "
@@ -683,6 +714,8 @@ class PartDesignTools:
                 return self._draft(arguments)
             case "catia_thickness":
                 return self._thickness(arguments)
+            case "catia_split_solid":
+                return self._split_solid(arguments)
             case "catia_delete_feature":
                 return self._delete_feature(arguments)
             case "catia_list_features":
@@ -1467,6 +1500,61 @@ class PartDesignTools:
         part.UpdateObject(thickness)
         self.conn.refresh_display()
         return f"Thickness added: {offset} mm on {face_name}. Feature: '{thickness.Name}'"
+
+    def _split_solid(self, args: dict[str, Any]) -> str:
+        """Split the active solid body with an origin plane or GSD surface."""
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        sf = part.ShapeFactory
+
+        element_name = args["splitting_element"]
+        keep_side = args.get("keep_side", "positive")
+        # CatSplitSide enum: catPositiveSide = 0, catNegativeSide = 1 (side KEPT).
+        side_map = {"positive": 0, "negative": 1}
+        if keep_side not in side_map:
+            raise ValueError(
+                f"keep_side must be 'positive' or 'negative', got '{keep_side}'"
+            )
+
+        element = self._find_splitting_element(part, element_name)
+        ref = part.CreateReferenceFromObject(element)
+
+        # ShapeFactory targets InWorkObject; switch off Geometrical Set if needed.
+        part.InWorkObject = self.conn.get_active_part_body()
+        split = sf.AddNewSplit(ref, side_map[keep_side])
+        part.UpdateObject(split)
+        self.conn.refresh_display()
+        return (
+            f"Split created: solid split by '{element_name}', "
+            f"kept {keep_side} side. Feature: '{split.Name}'"
+        )
+
+    def _find_splitting_element(self, part: Any, name: str) -> Any:
+        """Find an origin plane alias ('xy'/'yz'/'zx') or hybrid shape by name."""
+        key = name.strip().lower()
+        plane_map = {"xy": "PlaneXY", "yz": "PlaneYZ", "zx": "PlaneZX"}
+        if key in plane_map:
+            return getattr(part.OriginElements, plane_map[key])
+
+        def iter_geosets(hbs: Any):
+            for i in range(1, hbs.Count + 1):
+                hb = hbs.Item(i)
+                yield hb
+                try:
+                    yield from iter_geosets(hb.HybridBodies)
+                except Exception:
+                    pass
+
+        for hb in iter_geosets(part.HybridBodies):
+            try:
+                return hb.HybridShapes.Item(name)
+            except Exception:
+                pass
+
+        raise RuntimeError(
+            f"Element '{name}' not found. Use a plane/surface name from "
+            "catia_gsd_list_elements, or an origin plane ('xy', 'yz', 'zx')."
+        )
 
     def _delete_feature(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()

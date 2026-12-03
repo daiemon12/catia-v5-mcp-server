@@ -63,6 +63,10 @@ All notable changes to this project are documented here.
   dialog; if CATIA cannot recover, terminate CNEXT and restart the MCP process.
 
 ### Added
+- **Solid split tool (111 tools total)**: added `catia_split_solid`
+  (`ShapeFactory.AddNewSplit`, supporting origin planes and GSD planes/surfaces
+  with `keep_side` mapped to `catPositiveSide` 0 / `catNegativeSide` 1 while
+  restoring `InWorkObject` to the active body).
 - **Part Design Body management and Boolean tools (110 tools total)**:
   added `catia_create_body`, `catia_set_active_body`, `catia_list_bodies`
   (also exposed in read-only mode), and `catia_boolean_add`,
