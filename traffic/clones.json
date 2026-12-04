@@ -1,8 +1,8 @@
 {
   "totals": {
-    "count": 6428,
-    "uniques_last_seen": 503,
-    "count_last_window": 802
+    "count": 6549,
+    "uniques_last_seen": 537,
+    "count_last_window": 868
   },
   "history": [
     {
@@ -1019,6 +1019,11 @@
       "timestamp": "2026-12-01T00:00:00Z",
       "count": 72,
       "uniques": 59
+    },
+    {
+      "timestamp": "2026-12-02T00:00:00Z",
+      "count": 121,
+      "uniques": 71
     }
   ]
 }
