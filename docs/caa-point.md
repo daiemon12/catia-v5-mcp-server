@@ -21,7 +21,11 @@ SDK, or other CAA business implementation is shipped in Git or the source packag
 The contributed Point and bridge sources are licensed under MIT by rancy777.
 The native parser uses the separately supplied MIT-licensed nlohmann/json header.
 
-## Build from source
+## Build the Point adapter on B30
+
+For release-specific toolchain discovery and native CAA API lookup, use the
+[CATIA V5 CAA development skill](../.claude/skills/catia-v5-caa-development/SKILL.md).
+The procedure below applies to this adapter's B30 build.
 
 Use a Git checkout on Windows with Python 3.10+, licensed CATIA V5 B30 CAA/RADE,
 B30 mkmk and VS2017/MSVC 14.16. The contributor-reported historical build used mkmk
@@ -66,7 +70,8 @@ package's `native-source.json`. Update and validate both if the native source
 changes. Rebuilt DLL hashes may differ; no fixed developer-build hash is required.
 Regenerate the proprietary `CATIAV5Level.lvl` locally using your matching RADE
 workspace setup; it is deliberately absent from this source contribution.
-The configure/build/sync/start workflow still needs an exact-branch B30 run.
+For review evidence, record configuration, build and synchronization on the
+exact submitted commit. Record startup and live CATIA validation separately.
 
 ## Start and configure
 
@@ -159,16 +164,16 @@ A window caption alone does not establish the active licence configuration.
 | Structured CAA outcome, operation ID, native failure preservation | Implemented; offline checks cover protocol and partial/unknown mutation |
 | Native Point algorithm | Contributor-reported historical B30 build/23 gates; source hashes retained, not automated acceptance of this branch |
 | Earlier MCP/connection and launch checks | Seven historical live integration checks reused the earlier DLLs and verified the user's CATSettings and loaded module paths |
-| Current configure/build/sync/start | Exact proposed commit and live B30 build log pending |
+| Revised configure, build and sync | [B30 build log for `9e4c5c23`](../caa/point_bridge/validation/b30-build-9e4c5c23.md). Both DLLs built and the staged runtime hashes were verified. |
+| Revised CATIA startup and live Point calls | Pending live B30 validation. |
 | Native Unicode paths, structural JSON parsing, shared bridge root | Implemented in the source revision; live B30 validation pending |
 | Object-handle identity / model generation | Not implemented; explicit PID/path/unique name and native plan fingerprint are used |
 | Journal / automatic rollback / modal-dialog guard | Not implemented; manual inspection/recovery boundary is explicit |
 | Other COM tools' full production result contract | Outside this Point draft |
 
-This is an experimental integration for early review, not a production-support
-claim. The contributor-reported historical native/package-MCP evidence is summarized in
-`native-evidence.json`; original machine-specific reports/binaries remain in the
-private Clean reference package and are not build dependencies.
+This experimental integration is available for early review. Historical native
+and package-MCP results are summarized in `native-evidence.json`. The revised
+build record above covers compilation, linking and runtime synchronization.
 
 Limits: B30, one CNEXT, 128 root bodies, 256 direct members, +/-1,000,000 mm.
 Name/type state fingerprints cannot detect same-name/same-type member replacement.
