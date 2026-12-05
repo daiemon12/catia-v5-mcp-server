@@ -63,6 +63,9 @@ All notable changes to this project are documented here.
   dialog; if CATIA cannot recover, terminate CNEXT and restart the MCP process.
 
 ### Added
+- Experimental `catia_caa_demo_create_point` (112 tools total): optional B30 CAA
+  adapter with a configured local runtime. The bridge uses an explicit shared
+  job directory, Unicode file APIs and structural JSON parsing.
 - **Solid split tool (111 tools total)**: added `catia_split_solid`
   (`ShapeFactory.AddNewSplit`, supporting origin planes and GSD planes/surfaces
   with `keep_side` mapped to `catPositiveSide` 0 / `catNegativeSide` 1 while
@@ -101,7 +104,7 @@ All notable changes to this project are documented here.
   `--new-token` generates one), compared in constant time, with DNS-rebinding
   protection on loopback. stdio stays the default and is unchanged. Setup for
   Claude Code, Cursor, VS Code and Claude Desktop in docs/remote-access.md.
-- **Knowledgeware module (98 tools total)**: `catia_create_parameter`
+- **Knowledgeware module (5 tools)**: `catia_create_parameter`
   (lengths and angles valuated with explicit units), `catia_set_formula`
   (create or modify in place), `catia_list_relations`,
   `catia_delete_relation` and `catia_create_design_table` with column
