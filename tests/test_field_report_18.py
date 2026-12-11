@@ -73,11 +73,16 @@ def make_assembly(update=lambda: None):
         return ("ref", path)
 
     components = {"Arm.1": SimpleNamespace(Name="Arm.1"), "Base.1": SimpleNamespace(Name="Base.1")}
+    def instance_reference(path):
+        raise AssertionError("references must come from the root ReferenceProduct")
+
+    reference_product = SimpleNamespace(Name="Product1", CreateReferenceFromName=create_reference)
     product = SimpleNamespace(
-        Name="Product1",
+        Name="Product1.1",
+        ReferenceProduct=reference_product,
         Products=SimpleNamespace(Item=lambda n: components[n]),
         Connections=lambda kind: constraints,
-        CreateReferenceFromName=create_reference,
+        CreateReferenceFromName=instance_reference,
         Update=update,
     )
     conn = SimpleNamespace(get_active_product=lambda: product, refresh_display=lambda: None)

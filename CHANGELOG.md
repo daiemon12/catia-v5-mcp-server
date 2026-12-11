@@ -5,6 +5,15 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **`catia_measure_distance` was 1000 times too large** (field report on
+  V5-6R2020, #22): `GetMinimumDistance` returns the document length unit,
+  like `GetCOG`, not metres. Faces 35 mm apart are now reported as 35 mm.
+- **Assembly element constraints failed in `AddBiEltCst`** on V5-6R2020
+  (#22): references are now resolved from the root `ReferenceProduct`, the
+  route already verified for DMU joints. Awaiting live confirmation.
+- `catia_diagnose` no longer warns that the bounding box and inertia tools
+  will fail when `Measurable.GetBoundingBox`/`GetInertia` are absent: those
+  tools never call them.
 - **Features were always created in PartBody**: `get_active_part_body`
   now returns the body that is in work, whether the in-work object is a
   body, a feature or a sketch inside it; a geometrical set still falls back

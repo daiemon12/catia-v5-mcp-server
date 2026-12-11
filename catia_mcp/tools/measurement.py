@@ -16,7 +16,6 @@ from catia_mcp.connection import CATIAConnection
 # Feature creation APIs, by contrast, take millimeters. All measurement
 # results are therefore converted to mm-based units here, at the server
 # boundary, so agents always see consistent mm/mm2/mm3 values.
-_M_TO_MM = 1000.0
 _M2_TO_MM2 = 1e6
 _M3_TO_MM3 = 1e9
 
@@ -295,10 +294,11 @@ class MeasurementTools:
         ref1 = self._resolve_reference(part, elem1_name)
         ref2 = self._resolve_reference(part, elem2_name)
 
-        # Area/Volume are MKS (field-confirmed); the minimum distance is
-        # assumed MKS too and converted to mm. Not yet field-verified.
+        # Unlike Area/Volume (MKS), GetMinimumDistance returns the document's
+        # length unit, like GetCOG: field-verified on V5-6R2020 (B30), where
+        # faces 35 mm apart measured 35, not 0.035 (#22).
         measurable = _bound_measurable(spa.GetMeasurable(ref1))
-        distance = measurable.GetMinimumDistance(ref2) * _M_TO_MM
+        distance = measurable.GetMinimumDistance(ref2)
 
         return f"Minimum distance between '{elem1_name}' and '{elem2_name}': {distance:.4f} mm"
 

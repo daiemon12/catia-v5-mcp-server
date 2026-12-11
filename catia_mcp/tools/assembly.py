@@ -257,15 +257,21 @@ class AssemblyTools:
     def _element_reference(product: Any, component_name: str, element: str) -> Any:
         """Reference to a geometry element of a component instance.
 
-        Assembly constraints take References resolved from the root product
-        by name: "<Root>/<Instance>/!<element path>", e.g. "!xy plane" or
-        "!KinGeo/Line.1" (the route field-verified for DMU joints on B30).
+        References are resolved from the root ReferenceProduct by name:
+        "<Root part number>/<Instance>/!<element path>", e.g. "!xy plane" or
+        "!KinGeo/Line.1", the route field-verified for DMU joints on B30.
+        Resolving from the root product instance instead created references
+        that AddBiEltCst rejected on B30 (#22).
         """
         component = product.Products.Item(component_name)
         element = element.strip().lstrip("/!")
-        path = f"{product.Name}/{component.Name}/!{element}"
         try:
-            return product.CreateReferenceFromName(path)
+            root = product.ReferenceProduct
+        except Exception:
+            root = product
+        path = f"{root.Name}/{component.Name}/!{element}"
+        try:
+            return root.CreateReferenceFromName(path)
         except Exception as error:
             raise RuntimeError(
                 f"Cannot resolve element '{element}' on component '{component_name}' "
