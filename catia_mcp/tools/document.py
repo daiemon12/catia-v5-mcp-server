@@ -6,6 +6,7 @@ Create, open, save, close, and list documents (Part, Product, Drawing).
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
@@ -190,6 +191,10 @@ class DocumentTools:
         return f"Created new Product (assembly) document: '{product_name}'{rename_note}"
 
     def _open_document(self, file_path: str) -> str:
+        if not os.path.isfile(file_path):
+            # Checked here: Documents.Open on a missing file stalled the STA
+            # worker past the 120 s client timeout on V5R20.
+            raise FileNotFoundError(f"No such file: '{file_path}'")
         self.conn.ensure_connected()
         docs = self.conn.documents
         doc = docs.Open(file_path)
