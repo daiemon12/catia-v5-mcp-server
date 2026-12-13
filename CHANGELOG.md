@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
+  during the v0.3.0 validation, #22): `Position.GetComponents` fills an
+  in/out array that late-bound pywin32 leaves untouched, so
+  `catia_list_components` always reported (0, 0, 0) and
+  `catia_move_component` wrote back a zero rotation, which broke later
+  constraints. Positions are now read through `SystemService.Evaluate`,
+  rotations are applied to each axis vector, and a zero read-back is refused
+  instead of written. `catia_list_components` also reports the rotation.
 - **`catia_measure_distance` was 1000 times too large** (field report on
   V5-6R2020, #22): `GetMinimumDistance` returns the document length unit,
   like `GetCOG`, not metres. Faces 35 mm apart are now reported as 35 mm.

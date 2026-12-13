@@ -368,62 +368,71 @@ class AssemblyTools:
             f"'{args['component2']}' ({args['element2']}).{note}"
         )
 
-    def _move_component(self, args: dict[str, Any]) -> str:
+    def _read_position(self, component: Any) -> list[float]:
+        """Return the 12 Position components of an instance.
+
+        GetComponents fills an in/out safearray, which late-bound pywin32
+        leaves untouched (it returned zeros on V5-6R2020, #22), so it runs
+        inside CATIA through SystemService.Evaluate. Layout: X axis, Y axis,
+        Z axis (3 each, the columns of the rotation), then the origin.
+        """
+        from catia_mcp.tools.measurement import read_measurable_array
+
+        return read_measurable_array(self.conn.app, component.Position, "GetComponents", 12)
+
+    @staticmethod
+    def _rotated(matrix: list[float], rx: float, ry: float, rz: float) -> list[float]:
+        """Rotate the three axis vectors by Rz * Ry * Rx (degrees, assembly axes)."""
         import math
+
+        ax, ay, az = (math.radians(v) for v in (rx, ry, rz))
+        cx, sx = math.cos(ax), math.sin(ax)
+        cy, sy = math.cos(ay), math.sin(ay)
+        cz, sz = math.cos(az), math.sin(az)
+        rot = [
+            [cy * cz, cz * sx * sy - cx * sz, sx * sz + cx * cz * sy],
+            [cy * sz, cx * cz + sx * sy * sz, cx * sy * sz - cz * sx],
+            [-sy, cy * sx, cx * cy],
+        ]
+        out = list(matrix)
+        for k in range(3):
+            axis = matrix[3 * k : 3 * k + 3]
+            for i in range(3):
+                out[3 * k + i] = sum(rot[i][j] * axis[j] for j in range(3))
+        return out
+
+    def _move_component(self, args: dict[str, Any]) -> str:
         product = self.conn.get_active_product()
         component = product.Products.Item(args["component_name"])
 
-        # Get the current position matrix (4x3 = 12 values in CATIA)
-        position = component.Position
-        matrix = [0.0] * 12
-        position.GetComponents(matrix)
+        try:
+            matrix = self._read_position(component)
+        except Exception as error:
+            raise RuntimeError(
+                f"Cannot read the position of '{args['component_name']}' ({error}); "
+                "the component was not moved."
+            ) from error
+        if all(abs(v) < 1e-12 for v in matrix[:9]):
+            raise RuntimeError(
+                f"The position of '{args['component_name']}' read back as a zero "
+                "rotation; the component was not moved to avoid corrupting it."
+            )
 
-        # Apply translation (values 9, 10, 11 are tx, ty, tz)
+        rx, ry, rz = args.get("rx", 0), args.get("ry", 0), args.get("rz", 0)
+        if rx or ry or rz:
+            matrix = self._rotated(matrix, rx, ry, rz)
         matrix[9] += args.get("tx", 0)
         matrix[10] += args.get("ty", 0)
         matrix[11] += args.get("tz", 0)
 
-        # Apply rotations if specified (simplified: sequential Euler rotations)
-        rx = math.radians(args.get("rx", 0))
-        ry = math.radians(args.get("ry", 0))
-        rz = math.radians(args.get("rz", 0))
-
-        if rx != 0 or ry != 0 or rz != 0:
-            # Build rotation matrix (Rz * Ry * Rx convention)
-            cx, sx = math.cos(rx), math.sin(rx)
-            cy, sy = math.cos(ry), math.sin(ry)
-            cz, sz = math.cos(rz), math.sin(rz)
-
-            # Rotation matrix components
-            r00 = cy * cz
-            r01 = cz * sx * sy - cx * sz
-            r02 = sx * sz + cx * cz * sy
-            r10 = cy * sz
-            r11 = cx * cz + sx * sy * sz
-            r12 = cx * sy * sz - cz * sx
-            r20 = -sy
-            r21 = cy * sx
-            r22 = cx * cy
-
-            # Apply to current rotation (first 9 elements)
-            old = matrix[:9]
-            matrix[0] = r00 * old[0] + r01 * old[3] + r02 * old[6]
-            matrix[1] = r00 * old[1] + r01 * old[4] + r02 * old[7]
-            matrix[2] = r00 * old[2] + r01 * old[5] + r02 * old[8]
-            matrix[3] = r10 * old[0] + r11 * old[3] + r12 * old[6]
-            matrix[4] = r10 * old[1] + r11 * old[4] + r12 * old[7]
-            matrix[5] = r10 * old[2] + r11 * old[5] + r12 * old[8]
-            matrix[6] = r20 * old[0] + r21 * old[3] + r22 * old[6]
-            matrix[7] = r20 * old[1] + r21 * old[4] + r22 * old[7]
-            matrix[8] = r20 * old[2] + r21 * old[5] + r22 * old[8]
-
-        position.SetComponents(matrix)
+        component.Position.SetComponents(matrix)
         self.conn.refresh_display()
 
         return (
             f"Component '{args['component_name']}' moved: "
             f"T=({args.get('tx', 0)}, {args.get('ty', 0)}, {args.get('tz', 0)}) mm, "
-            f"R=({args.get('rx', 0)}, {args.get('ry', 0)}, {args.get('rz', 0)})°"
+            f"R=({rx}, {ry}, {rz}) deg. New origin: "
+            f"({matrix[9]:.3f}, {matrix[10]:.3f}, {matrix[11]:.3f}) mm."
         )
 
     def _list_components(self) -> str:
@@ -433,22 +442,22 @@ class AssemblyTools:
         components = []
         for i in range(1, products.Count + 1):
             comp = products.Item(i)
-            pos = comp.Position
-            matrix = [0.0] * 12
-            try:
-                pos.GetComponents(matrix)
-            except Exception:
-                pass
-            components.append({
+            entry: dict[str, Any] = {
                 "index": i,
                 "name": comp.Name,
                 "part_number": comp.PartNumber,
-                "position": {
+            }
+            try:
+                matrix = self._read_position(comp)
+                entry["position"] = {
                     "x": round(matrix[9], 3),
                     "y": round(matrix[10], 3),
                     "z": round(matrix[11], 3),
-                },
-            })
+                }
+                entry["rotation"] = [round(v, 6) for v in matrix[:9]]
+            except Exception as error:
+                entry["position"] = f"unavailable: {error}"
+            components.append(entry)
 
         if not components:
             return "No components in the active assembly"
