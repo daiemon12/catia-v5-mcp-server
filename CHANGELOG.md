@@ -4,7 +4,45 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+- **`catia_get_element_info`** (read-only): area, centre and plane normal of
+  a face, length and line direction or circle centre/radius/normal of an
+  edge, point of a vertex, by `Face.N` / `Edge.N` / `Vertex.N`. Edge
+  lengths are unit-checked against the curve's own points. Field-checked
+  on V5R20 against hand values (planar 1699.04 mm2, hole wall 251.327 mm2,
+  240-degree R10 arc 41.8879 mm).
+
 ### Fixed
+- **`catia_open_document` on a missing file** is refused before CATIA is
+  called: on V5R20 `Documents.Open` on one stalled the COM worker past the
+  client timeout. Existing files open exactly as before.
+- **A pocket that removes no material no longer stays in the tree**: the
+  `FEATURE_NO_EFFECT` pocket the call has just created is deleted (its
+  sketch is kept) and the result says so.
+- **Topology was enumerated on the last feature, not on the solid** (V5R20
+  field test): after a fillet or pocket, `catia_list_faces` /
+  `catia_list_edges`, `Face.N` / `Edge.N` resolution and the bounding box
+  only saw the cells that feature owns (a filleted, pocketed box: 1 face,
+  0 vertices). Cells are now enumerated on the active body, with the
+  sketch wire cells the body search also returns filtered out
+  (selection Type `...MonoDim...`). Field-checked on V5R20: box 6/12/8,
+  box with four R2 vertical fillets 10 faces / 24 edges / 16 vertices.
+- **`catia_get_bounding_box` missed curved extents**: the vertex sweep is
+  completed with the exact axis extremes of circular edges (centre,
+  normal and points read through Measurable, nothing created in the
+  model). A boss crossing a box face now reports x = 65 instead of a
+  0 x 17.3 x 10 box. Other curves are sampled and the result carries an
+  `exact` flag.
+- **`catia_get_inertia` reported the inertia matrix as all zeros**: terms of
+  a hand-sized part (~1e-6 kg.m2) were rounded to 4 decimals. Values now
+  keep 6 significant digits, are also given in kg.mm2 (50 x 30 x 10 mm box
+  at 1000 kg/m3: 1.25 / 3.25 / 4.25 kg.mm2, matching m(b2+c2)/12), and are
+  rescaled when a density is passed. The SPAWorkbench Inertia measure
+  object the call appends is removed again.
+- **`catia_measure_distance` failed on sketches and bodies** (`The method
+  GetMinimumDistance failed` on V5R20): when SPA rejects a whole object,
+  the distance is the minimum over its topology cells (faces, else
+  edges, else vertices), and the result says so. `Vertex.N` is accepted.
 - **`catia_measure_distance` was 1000 times too large** (field report on
   V5-6R2020, #22): `GetMinimumDistance` returns the document length unit,
   like `GetCOG`, not metres. Faces 35 mm apart are now reported as 35 mm.

@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection, resolve_in_work_body
+from catia_mcp.tools.topology import topology_references
 
 _BOOLEAN_OPS: dict[str, tuple[str, str]] = {
     "catia_boolean_add": ("AddNewAdd", "Add"),
@@ -889,13 +890,14 @@ class PartDesignTools:
         if before is not None and after is not None:
             removed = before - after
             if removed <= 0:
+                name = str(pocket.Name)
+                cleanup = self._remove_created_feature(part, pocket)
                 return (
-                    f"FEATURE_NO_EFFECT: pocket '{pocket.Name}' was created in "
-                    f"the tree but removed no material"
+                    f"FEATURE_NO_EFFECT: pocket '{name}' removed no material"
                     + (" in the requested direction" if explicit_direction
                        else " in either direction")
-                    + f" (volume stayed {before:.1f} mm3). Check that the "
-                    "profile intersects the solid."
+                    + f" (volume stayed {before:.1f} mm3). {cleanup} Check that "
+                    "the profile intersects the solid."
                 )
             flip_note = " (direction auto-flipped to reach material)" if flipped else ""
             return (
@@ -970,6 +972,34 @@ class PartDesignTools:
         self.conn.refresh_display()
         return f"Groove (revolution cut) created: {angle}°. Feature: '{groove.Name}'"
 
+    def _remove_created_feature(self, part: Any, feature: Any) -> str:
+        """Delete a feature this tool call has just created and that had no
+        effect, so it does not stay in the tree. Only that feature is
+        selected; its sketch and everything else are left alone. Returns a
+        sentence for the tool result."""
+        name = str(feature.Name)
+        sel = self.conn.hso
+        try:
+            sel.Clear()
+            sel.Add(feature)
+            sel.Delete()
+        except Exception as e:
+            return (
+                f"The empty feature '{name}' could not be removed ({e}); delete "
+                "it with catia_delete_feature."
+            )
+        finally:
+            try:
+                sel.Clear()
+            except Exception:
+                pass
+        try:
+            part.Update()
+        except Exception:
+            pass
+        self.conn.refresh_display()
+        return f"The empty feature '{name}' was removed from the tree (its sketch is kept)."
+
     def _safe_update(self, part: Any, feature: Any) -> None:
         """Update a feature; if CATIA rejects it, remove the broken feature
         from the tree so a failed attempt does not poison later features."""
@@ -999,25 +1029,16 @@ class PartDesignTools:
         body = self.conn.get_active_part_body()
         if body.Shapes.Count == 0:
             raise RuntimeError("The active body has no solid shape yet.")
-        last_shape = body.Shapes.Item(body.Shapes.Count)
-        sel = self.conn.hso
-        try:
-            sel.Clear()
-            sel.Add(last_shape)
-            sel.Search(f"Topology.{kind},sel")
-            count = sel.Count
-            if index < 1 or index > count:
-                raise RuntimeError(
-                    f"{kind}.{index} is out of range: the final shape exposes "
-                    f"{count} {kind.lower()}(s). Use catia_list_faces / "
-                    "catia_list_edges to enumerate valid indices."
-                )
-            return sel.Item(index).Reference
-        finally:
-            try:
-                sel.Clear()
-            except Exception:
-                pass
+        # The body, not its last feature: after a fillet or pocket the last
+        # feature only owns part of the solid's topology.
+        refs = topology_references(self.conn.hso, body, kind, solid_only=True)
+        if index < 1 or index > len(refs):
+            raise RuntimeError(
+                f"{kind}.{index} is out of range: the active body exposes "
+                f"{len(refs)} {kind.lower()}(s). Use catia_list_faces / "
+                "catia_list_edges to enumerate valid indices."
+            )
+        return refs[index - 1]
 
     @staticmethod
     def _topo_index(name: str, kind: str) -> int:
@@ -1635,19 +1656,10 @@ class PartDesignTools:
         try:
             if body.Shapes.Count == 0:
                 return "No solid shape in the active body yet"
-            last_shape = body.Shapes.Item(body.Shapes.Count)
-            sel = self.conn.hso
-            try:
-                sel.Clear()
-                sel.Add(last_shape)
-                sel.Search("Topology.Face,sel")
-                for i in range(1, sel.Count + 1):
-                    faces.append({"index": i, "name": f"Face.{i}"})
-            finally:
-                try:
-                    sel.Clear()
-                except Exception:
-                    pass
+            # Enumerate the body's result, not its last feature (which only
+            # owns part of the faces after a fillet or pocket).
+            count = len(topology_references(self.conn.hso, body, "Face", solid_only=True))
+            faces = [{"index": i, "name": f"Face.{i}"} for i in range(1, count + 1)]
         except Exception as e:
             return f"Could not enumerate faces: {e}"
 
@@ -1657,34 +1669,23 @@ class PartDesignTools:
 
     def _list_edges(self) -> str:
         self.conn.ensure_connected()
-        part = self.conn.get_active_part()
         body = self.conn.get_active_part_body()
 
-        # Get edges from the last shape
-        last_shape = self._get_last_shape()
         edges = []
         try:
-            # Access boundary representation
-            sel = self.conn.hso
-            try:
-                sel.Clear()
-                sel.Add(last_shape)
-                sel.Search("Topology.Edge,sel")
-                for i in range(1, sel.Count + 1):
-                    # Canonical indexed name accepted by catia_measure_distance,
-                    # catia_fillet and catia_chamfer. Raw HSO names are long
-                    # and unusable in searches.
-                    edges.append({"index": i, "name": f"Edge.{i}"})
-            finally:
-                try:
-                    sel.Clear()
-                except Exception:
-                    pass
+            if body.Shapes.Count == 0:
+                return "No solid shape in the active body yet"
+            # Enumerate the body's result, not its last feature. Canonical
+            # indexed names are accepted by catia_measure_distance,
+            # catia_fillet and catia_chamfer; raw HSO names are long and
+            # unusable in searches.
+            count = len(topology_references(self.conn.hso, body, "Edge", solid_only=True))
+            edges = [{"index": i, "name": f"Edge.{i}"} for i in range(1, count + 1)]
         except Exception as e:
             return f"Could not enumerate edges: {e}. Use CATIA selection to identify edge names."
 
         if not edges:
-            return "No edges found on the last feature"
+            return "No edges found on the active body"
         return json.dumps(edges, indent=2)
 
     # ── Body management & Boolean operations ──────────────────────────
