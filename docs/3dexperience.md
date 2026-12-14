@@ -53,8 +53,11 @@ pull requests, each with its own live validation:
 - Document tools (`catia_new_part`, `catia_open_document`, `catia_save`,
   `catia_list_documents`, ...): 3DEXPERIENCE creates, opens and saves
   through PLM session services, not `Application.Documents`.
-- Measurement tools: 3DEXPERIENCE measures through editor services, not the
-  V5 `SPAWorkbench`.
+- Measurement tools (`catia_measure_distance`, `catia_get_inertia`,
+  `catia_get_bounding_box`): 3DEXPERIENCE measures through editor services,
+  not the V5 `SPAWorkbench`. The parameter tools of the same module
+  (`catia_get_parameters`, `catia_set_parameter`, `catia_update_part`) do
+  work.
 - Assembly and kinematics tools.
 - Drafting and export tools.
 - `catia_circ_pattern`, which builds its axis in a temporary V5 document.

@@ -102,6 +102,17 @@ READ_ONLY_TOOLS = frozenset(
 )
 
 
+# Tools of otherwise V5-only modules that work on 3DEXPERIENCE: they only use
+# the active Part, which the connection routes through the active editor.
+READY_ON_3DX = frozenset(
+    {
+        "catia_get_parameters",
+        "catia_set_parameter",
+        "catia_update_part",
+    }
+)
+
+
 class CATIAMCPServer:
     def __init__(self, read_only: bool = False, platform: str | None = None) -> None:
         self.read_only = read_only
@@ -133,8 +144,9 @@ class CATIAMCPServer:
             self.export_tools,
         ]
         # Tool families that use the V5 document, SPAWorkbench or product
-        # APIs throughout: refused up front on 3DEXPERIENCE until each is
-        # ported and validated there.
+        # APIs: refused up front on 3DEXPERIENCE until each is ported and
+        # validated there. Tools of those modules listed in
+        # READY_ON_3DX only reach CATIA through conn.get_active_part().
         self._v5_only_modules = (
             self.document_tools,
             self.drafting_tools,
@@ -208,6 +220,7 @@ class CATIAMCPServer:
             if (
                 name not in {"catia_connect", "catia_disconnect"}
                 and module in self._v5_only_modules
+                and name not in READY_ON_3DX
                 and self.connection.is_3dx
             ):
                 return failure(

@@ -555,3 +555,20 @@ def test_documents_and_circular_pattern_refuse_3dexperience_before_any_call():
     conn.ensure_connected = lambda: None
     with pytest.raises(UnsupportedCapability):
         tools.execute("catia_circ_pattern", {"count": 3})
+
+
+@pytest.mark.parametrize("tool", ["catia_get_parameters", "catia_update_part"])
+def test_part_parameter_tools_run_on_3dexperience(monkeypatch, tool):
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = App3DX(active_object=make_part())
+        server.connection.platform = "3dx"
+        monkeypatch.setattr(server.connection, "ensure_connected", lambda: None)
+        monkeypatch.setattr(server.measurement_tools, "execute", lambda *a: "ran")
+        try:
+            result = await server.call_tool(tool, {})
+            assert not result.isError and result.content[0].text == "ran"
+        finally:
+            await server.close()
+
+    asyncio.run(run())
