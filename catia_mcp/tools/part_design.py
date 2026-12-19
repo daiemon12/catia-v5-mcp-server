@@ -1274,6 +1274,8 @@ class PartDesignTools:
 
     def _circ_pattern(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
+        # The axis is minted in a throwaway V5 document (_mint_axis_reference).
+        self.conn.require_v5("catia_circ_pattern")
         part = self.conn.get_active_part()
         body = self.conn.get_active_part_body()
         sf = part.ShapeFactory
