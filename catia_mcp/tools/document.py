@@ -160,9 +160,12 @@ class DocumentTools:
         docs = self.conn.documents
         doc = docs.Add("Part")
         rename_note = ""
-        if name:
+        open_names = [docs.Item(i).Name for i in range(1, docs.Count + 1)]
+        if name and f"{name}.CATPart" in open_names:
+            rename_note = f" (name '{name}' is already used by an open Part; kept default name)"
+        elif name:
             try:
-                doc.Part.Name = name
+                doc.Product.PartNumber = name
             except Exception as e:
                 rename_note = f" (rename to '{name}' not supported by this CATIA version: {e})"
         part_name = doc.Part.Name
