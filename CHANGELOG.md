@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+- `catia_hole` takes `reverse` (default `false`) to drill in the opposite
+  direction through `Hole.Reverse()`. If CATIA rejects the reversal, the tool
+  reports an error instead of leaving a hole that drills the wrong way.
+  `Reverse()` is a documented method of `Hole` in the V5R19 type library and
+  automation help.
+
 ### Fixed
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
