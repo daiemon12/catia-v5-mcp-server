@@ -38,6 +38,51 @@ def _bound_measurable(measurable: Any) -> Any:
         return measurable
 
 
+# CATIA V5 bug (field-verified on V5R19 SP2):
+# calling SPAWorkbench.GetMeasurable on a body without a computed solid
+# (empty, sketches or surfaces only, or only deactivated or failed features)
+# leaves that body unmeasurable through Measurable for the rest of the
+# session, even after solid features are added. Only saving and reopening
+# the document clears it. SPAWorkbench.Inertias does not trigger the bug and
+# reports no mass for such a body, so it serves as the gate. The Inertia
+# object it creates is removed again so none accumulate in the document.
+_VBS_SOLID_MASS = (
+    "Public Function catia_mcp_solid_mass(oSPA, oBody)\n"
+    "    Dim oInertia, dMass\n"
+    "    dMass = 0\n"
+    "    On Error Resume Next\n"
+    "    Set oInertia = oSPA.Inertias.Add(oBody)\n"
+    "    If Err.Number = 0 Then\n"
+    "        dMass = oInertia.Mass\n"
+    "        If Err.Number <> 0 Then dMass = 0\n"
+    "        Err.Clear\n"
+    "        oSPA.Inertias.Remove oSPA.Inertias.Count\n"
+    "    End If\n"
+    "    Err.Clear\n"
+    "    catia_mcp_solid_mass = dMass\n"
+    "End Function\n"
+)
+
+
+def body_has_solid(app: Any, spa: Any, body: Any) -> bool:
+    """Return True if *body* has a computed solid, without using Measurable.
+
+    Raises if the check itself cannot run; callers must then not fall back
+    to Measurable, which could lock the body.
+    """
+    mass = app.SystemService.Evaluate(
+        _VBS_SOLID_MASS, 0, "catia_mcp_solid_mass", [spa, body]
+    )
+    return mass is not None and float(mass) > 0
+
+
+def body_measurable(app: Any, spa: Any, part: Any, body: Any) -> Any | None:
+    """Return a bound Measurable for *body*, or None if it has no solid."""
+    if not body_has_solid(app, spa, body):
+        return None
+    return _bound_measurable(spa.GetMeasurable(part.CreateReferenceFromObject(body)))
+
+
 def read_measurable_array(app: Any, measurable: Any, method: str, count: int) -> list[float]:
     """Run `measurable.<method> a` inside CATIA via SystemService.Evaluate and
     return the filled array (field-proven on V5R20 for GetCOG/GetPlane).
@@ -100,7 +145,8 @@ class MeasurementTools:
                     "surface area (mm2 and cm2), center of gravity (mm), mass in kg "
                     "(if a density is passed), inertia matrix (kg.m2, from the material "
                     "density defined in CATIA). All values are converted server-side "
-                    "from CATIA's internal MKS measurement units."
+                    "from CATIA's internal MKS measurement units. A body without a "
+                    "computed solid reports volume 0 and is not measured further."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -279,6 +325,16 @@ class MeasurementTools:
                     "catia_list_edges."
                 )
             obj = sel.Item(1).Value
+            # A Part Design body (it has Shapes) without a solid would be
+            # locked by the GetMeasurable call that follows.
+            if hasattr(obj, "Shapes") and not body_has_solid(
+                self.conn.app, self._spa_workbench(), obj
+            ):
+                raise RuntimeError(
+                    f"Body '{name}' has no computed solid (empty, only sketches "
+                    "or surfaces, or only deactivated or failed features), so "
+                    "there is nothing to measure a distance to."
+                )
             return part.CreateReferenceFromObject(obj)
         finally:
             try:
@@ -309,9 +365,32 @@ class MeasurementTools:
         body = self.conn.get_active_part_body()
         ref = part.CreateReferenceFromObject(body)
 
-        measurable = _bound_measurable(spa.GetMeasurable(ref))
-
         result: dict[str, Any] = {}
+
+        # Never hand a body without a solid to Measurable: that locks it
+        # for the session (see body_has_solid).
+        try:
+            has_solid = body_has_solid(self.conn.app, spa, body)
+        except Exception as e:
+            result["volume_mm3"] = (
+                f"unavailable: could not check whether the body has a solid ({e}); "
+                "not measured, to avoid locking the body"
+            )
+            return json.dumps(result, indent=2)
+        if not has_solid:
+            result["volume_mm3"] = 0.0
+            result["volume_cm3"] = 0.0
+            result["note"] = (
+                "The body has no computed solid (empty, only sketches or surfaces, "
+                "or only deactivated or failed features). Area, centre of gravity "
+                "and inertia do not apply."
+            )
+            if density:
+                result["mass_kg"] = 0.0
+                result["density_kg_m3"] = density
+            return json.dumps(result, indent=2)
+
+        measurable = _bound_measurable(spa.GetMeasurable(ref))
         volume_m3: float | None = None
 
         try:
