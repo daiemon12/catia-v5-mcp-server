@@ -77,6 +77,7 @@ def failure(
 # reading a model requires opening it; closing and saving are not.
 READ_ONLY_TOOLS = frozenset(
     {
+        "catia_caa_read_mesh",
         "catia_connect",
         "catia_disconnect",
         "catia_diagnose",

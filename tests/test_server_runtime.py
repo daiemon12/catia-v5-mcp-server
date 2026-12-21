@@ -15,9 +15,10 @@ from catia_mcp.server import CATIAMCPServer
 
 def test_registered_tools_and_schemas_are_valid():
     server = CATIAMCPServer()
-    assert len(server._tool_router) == 112
+    assert len(server._tool_router) == 113
     assert {name for name in server._tool_router if name.startswith("catia_caa")} == {
         "catia_caa_demo_create_point",
+        "catia_caa_read_mesh",
     }
     for schema in server._schemas.values():
         Draft202012Validator.check_schema(schema)

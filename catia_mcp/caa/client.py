@@ -1,4 +1,4 @@
-"""One public modeling capability: a parameterized coordinate point."""
+"""Point creation and read-only mesh queries."""
 
 import json
 import math
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-from .runonce import METHOD, RunOnceFileBridgeTransport
+from .runonce import METHOD, METHODS, RunOnceFileBridgeTransport
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "caa_point.schema.json"
 SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -20,8 +20,8 @@ class CatiaCaaBridgeClient:
         self.timeout = timeout
 
     def call(self, method, params, timeout=None):
-        if method != METHOD:
-            raise ValueError("Only " + METHOD + " is implemented")
+        if method not in METHODS:
+            raise ValueError("Unsupported CAA method")
         return self.transport.call(method, params, timeout=timeout or self.timeout)
 
     def demo_create_point(self, **params):

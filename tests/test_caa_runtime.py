@@ -105,7 +105,7 @@ def test_runonce_correlates_response_and_preserves_native_failure(tmp_path, resp
         assert error.value.code == "CAA_POINT_CREATE_FAILED"
         assert json.loads(error.value.detail)["modified"] is True
     else:
-        with pytest.raises(RuntimeError, match="Invalid response for delivered Point request"):
+        with pytest.raises(RuntimeError, match="Invalid response for delivered CAA request"):
             transport.call(METHOD, {}, timeout=1)
     assert calls == ["CatiaPyBridge_RunOnce"]
     job_id = "11111111111111111111111111111111"
@@ -135,7 +135,7 @@ def test_bundled_sdk_refuses_other_business_methods():
         def call(self, *args, **kwargs):
             pytest.fail("Other business method reached transport")
 
-    with pytest.raises(ValueError, match="Only"):
+    with pytest.raises(ValueError, match="Unsupported CAA method"):
         CatiaCaaBridgeClient(transport=Transport()).call("catia_caa_other", {})
 
 

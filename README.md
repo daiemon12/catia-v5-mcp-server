@@ -14,7 +14,7 @@ The first open-source MCP server for CATIA V5. Drive parametric CAD modeling, me
 
 ## What it does
 
-This MCP server exposes **112 tools** that let an AI agent:
+This MCP server exposes **113 tools** that let an AI agent:
 
 - **Create and manage documents** — new Part, Product (assembly), open, save, close
 - **2D Sketching** — lines, rectangles, circles, arcs, splines, points, constraints
@@ -292,7 +292,7 @@ catia-v5-mcp-server/
 │   ├── server.py            # MCP Server — tool registration & routing
 │   ├── connection.py        # COM connection manager (win32com)
 │   ├── http_transport.py    # Optional remote access (Streamable HTTP + token)
-│   ├── caa/                # Optional Point runtime protocol
+│   ├── caa/                # Optional CAA runtime protocol
 │   └── tools/
 │       ├── __init__.py
 │       ├── document.py      # Document management (9 tools)
@@ -494,10 +494,11 @@ Requires the **DMU Kinematics license**. Live-verified on V5-6R2020 (B30).
 
 ![Mechanism driven to 90 degrees](docs/images/kinematics_assembly_90deg.png)
 
-### Experimental CAA Point (1)
+### Experimental CAA (2)
 
 | Tool | Description |
 | --- | --- |
+| `catia_caa_read_mesh` | [Read a solid or surface mesh](docs/caa-mesh.md) in part coordinates. Available in read-only mode. |
 | `catia_caa_demo_create_point` | Preview/confirmed native parameterized coordinate point on one explicitly identified B30 instance; configured local runtime required |
 
 ### Diagnostics (1)

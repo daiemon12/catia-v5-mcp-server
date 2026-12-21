@@ -1,4 +1,4 @@
-"""Existing RunOnce JSON protocol, with one method and no automatic retry."""
+"""Existing RunOnce JSON protocol, with no automatic retry."""
 
 import json
 import re
@@ -9,6 +9,8 @@ from .paths import BridgePaths
 from .protocol import BridgeRequest, CurrentJob, atomic_write_json, read_json
 
 METHOD = "catia_caa_demo_create_point"
+MESH_METHOD = "catia_caa_read_mesh"
+METHODS = (METHOD, MESH_METHOD)
 
 
 class RunOnceFileBridgeTransport:
@@ -18,8 +20,8 @@ class RunOnceFileBridgeTransport:
         self.paths = BridgePaths.from_root(root)
 
     def call(self, method, params, timeout=60):
-        if method != METHOD:
-            raise ValueError("The Point-only bridge accepts only " + METHOD)
+        if method not in METHODS:
+            raise ValueError("Unsupported CAA method")
         try:
             import win32api
             import win32event
@@ -33,14 +35,14 @@ class RunOnceFileBridgeTransport:
             status = win32event.WaitForSingleObject(mutex, 0)
             if status not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
                 raise CatiaBridgePreDeliveryError(
-                    "CAA_REQUEST_BUSY", "Another Point request is still running"
+                    "CAA_REQUEST_BUSY", "Another CAA request is still running"
                 )
             acquired = True
             self.paths.ensure()
             if self.paths.current_job_path.exists():
                 try:
                     previous = read_json(self.paths.current_job_path)
-                except (ValueError, OSError) as error:
+                except (TypeError, ValueError, OSError) as error:
                     raise CatiaBridgePreDeliveryError(
                         "CAA_PENDING_JOB",
                         f"Inspect unresolved descriptor {self.paths.current_job_path}",
@@ -61,7 +63,7 @@ class RunOnceFileBridgeTransport:
                     )
                 try:
                     self._read_response(previous_response, previous_id)
-                except (OSError, ValueError) as error:
+                except (OSError, TypeError, ValueError) as error:
                     raise CatiaBridgePreDeliveryError(
                         "CAA_PENDING_JOB", f"Invalid previous response: {previous_response}"
                     ) from error
@@ -70,12 +72,12 @@ class RunOnceFileBridgeTransport:
                     read_json(previous_request) if previous_request.is_file() else {}
                 )
                 if (
-                    previous_request_data.get("method") != METHOD
+                    previous_request_data.get("method") not in METHODS
                     or previous_request_data.get("id") != previous_id
                 ):
                     raise CatiaBridgePreDeliveryError(
                         "CAA_PENDING_JOB",
-                        "Previous request is not an owned Point job; inspect it manually",
+                        "Previous request is not an owned CAA job; inspect it manually",
                     )
                 self._archive(previous_id)
             request = BridgeRequest.create(method, params, job_id=self.operation_id)
@@ -97,9 +99,9 @@ class RunOnceFileBridgeTransport:
                 if response_path.is_file():
                     try:
                         response = self._read_response(response_path, request.id)
-                    except (ValueError, OSError) as error:
+                    except (TypeError, ValueError, OSError) as error:
                         raise RuntimeError(
-                            f"Invalid response for delivered Point request: {error}"
+                            f"Invalid response for delivered CAA request: {error}"
                         ) from error
                     cleanup_warning = None
                     try:
@@ -129,7 +131,7 @@ class RunOnceFileBridgeTransport:
                     return result
                 time.sleep(0.1)
             raise CatiaBridgeTimeoutError(
-                f"Point response not received; inspect {self.paths.current_job_path}; bridge root={self.paths.root}; no automatic retry"
+                f"CAA response not received; inspect {self.paths.current_job_path}; bridge root={self.paths.root}; no automatic retry"
             )
         except Exception as error:
             if not delivered and not isinstance(error, CatiaBridgePreDeliveryError):
@@ -147,7 +149,7 @@ class RunOnceFileBridgeTransport:
             raise ValueError("Bridge response ID differs from the request")
         ok = response.get("ok")
         if not isinstance(ok, bool) or not isinstance(response.get("result" if ok else "error"), dict):
-            raise ValueError("Bridge response must contain a boolean status and a result or error object")
+            raise TypeError("Bridge response must contain a boolean status and a result or error object")
         return response
 
     def _job_file(self, active_path):

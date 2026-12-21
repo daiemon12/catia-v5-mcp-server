@@ -134,7 +134,7 @@ do not lock the other tools. Cancellation does not stop a running COM call;
 later calls remain serialized behind it. A blocked COM call must finish before
 worker shutdown can complete.
 
-A Point job without a correlated response blocks only the Point bridge's next
+A Point job without a correlated response blocks the shared CAA bridge's next
 request. Inspect CATIA and `<runtime>/jobs/pending/current_job.json`, then use its
 job ID to find the request, response and bridge logs under `jobs`. A correlated
 response allows the next call to finish archiving. If the response is absent

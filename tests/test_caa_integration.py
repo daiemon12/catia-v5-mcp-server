@@ -393,3 +393,41 @@ def test_runtime_requires_exact_loaded_dlls(
     else:
         caa.verify_runtime(123, tmp_path, preview=preview)
     assert closed == [123]
+
+MESH = {"catia_process_id": 123, "part_document_path": "D:/Parts/test.CATPart", "body_name": "PartBody"}
+
+
+@pytest.mark.parametrize("change", [
+    {"body_name": ""}, {"feature_name": ""}, {"sag_mm": 0}, {"sag_mm": float("nan")},
+    {"sag_mm": 101}, {"dry_run": False}, {"part_document_path": "other.CATProduct"},
+])
+def test_invalid_mesh_rejected_before_attach(change):
+    result = caa.read_mesh(None, dict(MESH, **change))
+    assert result["code"] == "INVALID_ARGUMENT"
+    assert result["effects"]["modified"] is False
+
+
+def test_mesh_without_runtime(monkeypatch):
+    monkeypatch.delenv("CATIA_MCP_CAA_RUNTIME", raising=False)
+    assert caa.read_mesh(None, MESH)["code"] == "CAA_BRIDGE_UNAVAILABLE"
+
+
+def test_mesh_read_only_dispatch(adapter, monkeypatch):
+    connection, _ = adapter
+    params = dict(MESH, body_name="Surfaces", feature_name="Trim.1", sag_mm=0.2)
+    data = {"modified": False, "triangles": [[0, 1, 2]], "faces": [{"first_triangle": 0, "count": 1}],
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]]}
+
+    def call(self, method, arguments):
+        assert method == "catia_caa_read_mesh" and arguments == params
+        return data
+
+    monkeypatch.setattr(caa.CatiaCaaBridgeClient, "call", call)
+    server = CATIAMCPServer(read_only=True)
+    try:
+        assert caa.MESH_METHOD in server._tool_router and caa.METHOD not in server._tool_router
+        result = caa.read_mesh(connection, params)
+        assert result["ok"] and result["data"] == data
+        assert result["effects"]["modified"] is False
+    finally:
+        asyncio.run(server.close())

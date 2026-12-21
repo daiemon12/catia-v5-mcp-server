@@ -1,4 +1,4 @@
-"""MCP preflight and results for the bundled Point-only CAA protocol."""
+"""MCP preflight and results for the bundled CAA protocol."""
 
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from .caa.client import CatiaCaaBridgeClient
+from .caa.mesh import orient_shells
 from .caa.paths import BRIDGE_ROOT_ENV, BRIDGE_ROOT_NAME
+from .caa.runonce import MESH_METHOD, METHOD
 from .caa.runtime_manifest import DLL_NAMES, verify_files
 from .results import operation_result
 
-METHOD = "catia_caa_demo_create_point"
 SCHEMA = json.loads(Path(__file__).with_name("caa_point.schema.json").read_text(encoding="utf-8"))
 VALIDATOR = Draft202012Validator(SCHEMA)
 
@@ -82,12 +83,39 @@ def verify_runtime(pid: int, runtime: Path, *, preview: bool = False) -> None:
 
 
 def create_point(connection, params: dict[str, Any]) -> dict[str, Any]:
-    """Preflight cannot write; after delivery unknown mutation state stays null."""
+    return _execute(connection, params, METHOD)
+
+
+MESH_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["catia_process_id", "part_document_path", "body_name"],
+    "properties": {
+        **{k: SCHEMA["properties"][k] for k in ("catia_process_id", "part_document_path")},
+        "body_name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "feature_name": {"type": "string", "minLength": 1, "maxLength": 128},
+        "sag_mm": {"type": "number", "minimum": 0.01, "maximum": 100, "default": 0.5},
+    },
+}
+MESH_VALIDATOR = Draft202012Validator(MESH_SCHEMA)
+
+
+def read_mesh(connection, params):
+    return _execute(connection, params, MESH_METHOD)
+
+
+def _execute(connection, params, method):
+    mesh = method == MESH_METHOD
     stage = "validate"
     operation_id = uuid4().hex
     modified = None
     try:
-        validate_params(params)
+        if mesh:
+            MESH_VALIDATOR.validate(params)
+            if not math.isfinite(params.get("sag_mm", 0.5)):
+                raise ValueError("sag_mm must be finite")
+        else:
+            validate_params(params)
         stage = "dependency"
         runtime = configured_runtime()
         stage = "attach"
@@ -102,21 +130,24 @@ def create_point(connection, params: dict[str, Any]) -> dict[str, Any]:
                 f"CATIA must be started with {BRIDGE_ROOT_ENV}={root}",
             )
         stage = "transport"
-        data = CatiaCaaBridgeClient(
+        client = CatiaCaaBridgeClient(
             catia=app, root=root, operation_id=operation_id
-        ).demo_create_point(**params)
+        )
+        data = client.call(method, params) if mesh else client.demo_create_point(**params)
+        if mesh and "feature_name" not in params:
+            orient_shells(data)
         modified = data.get("modified")
         stage = "postflight"
         verify_runtime(params["catia_process_id"], runtime)
         result = operation_result(
-            tool=METHOD,
+            tool=method,
             ok=True,
             code="OK",
             data=data,
             modified=modified,
             operation_id=operation_id,
-            message="Point CAA operation completed",
-            warnings=[
+            message="Mesh read completed" if mesh else "Point CAA operation completed",
+            warnings=[] if mesh else [
                 "Experimental B30 probe; object handles and automatic rollback are unsupported"
             ]
             + data.get("warnings", []),
@@ -159,7 +190,7 @@ def create_point(connection, params: dict[str, Any]) -> dict[str, Any]:
             else:
                 code = "CAA_BRIDGE_MISMATCH"
         return operation_result(
-            tool=METHOD,
+            tool=method,
             ok=False,
             code=code,
             message=str(error),
@@ -167,6 +198,6 @@ def create_point(connection, params: dict[str, Any]) -> dict[str, Any]:
             modified=evidence["modified"],
             operation_id=operation_id,
             diagnostics=[{"code": code, "stage": evidence["failure_stage"], "detail": evidence}],
-            warnings=["Automatic rollback is unsupported; preserve any partial native modification"]
+            warnings=[] if mesh else ["Automatic rollback is unsupported; preserve any partial native modification"]
             + evidence.get("warnings", []),
         )

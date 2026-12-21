@@ -12,4 +12,8 @@
   <prerequisite name="GSMInterfaces" access="Public" />
   <prerequisite name="InfInterfaces" access="Public" />
   <prerequisite name="KnowledgeInterfaces" access="Public" />
+  <prerequisite name="Tessellation" access="Public" />
+  <prerequisite name="NewTopologicalObjects" access="Public" />
+  <prerequisite name="GeometricObjects" access="Public" />
+  <prerequisite name="Mathematics" access="Public" />
 </codeFramework>
