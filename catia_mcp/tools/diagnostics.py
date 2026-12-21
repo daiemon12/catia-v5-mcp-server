@@ -229,7 +229,10 @@ class DiagnosticsTools:
         probe["measurable"] = "available"
         missing = []
         exposed = []
-        for m in ("GetCOG", "GetBoundingBox", "GetInertia", "GetMinimumDistance"):
+        # Only methods the tools call. Bounding box and inertia never use
+        # Measurable.GetBoundingBox/GetInertia (absent from the V5 API): they
+        # go through a vertex sweep and the SPA Inertia object instead.
+        for m in ("GetCOG", "GetMinimumDistance"):
             try:
                 getattr(measurable, m)
                 exposed.append(m)
@@ -312,9 +315,9 @@ class DiagnosticsTools:
             missing = ", ".join(meas["missing_methods"])
             notes.append(
                 "The Measurable API lacks " + missing + " on this release "
-                "(known on V5R20). The corresponding measurement tools "
-                "will return UNSUPPORTED_CAPABILITY; volume, area and "
-                "center of gravity still work."
+                "(known on V5R20). Tools that depend on it may return "
+                "UNSUPPORTED_CAPABILITY; volume, area, inertia and the "
+                "bounding box use other routes."
             )
         wb = report.get("workbenches", {})
         for wb_name, status in wb.items():

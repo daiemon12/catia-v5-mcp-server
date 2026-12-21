@@ -1,8 +1,8 @@
 {
   "totals": {
-    "count": 17816,
-    "uniques_last_seen": 923,
-    "count_last_window": 2214
+    "count": 21047,
+    "uniques_last_seen": 1200,
+    "count_last_window": 2624
   },
   "history": [
     {
@@ -1024,6 +1024,91 @@
       "timestamp": "2026-12-02T00:00:00Z",
       "count": 277,
       "uniques": 122
+    },
+    {
+      "timestamp": "2026-12-03T00:00:00Z",
+      "count": 254,
+      "uniques": 125
+    },
+    {
+      "timestamp": "2026-12-04T00:00:00Z",
+      "count": 207,
+      "uniques": 106
+    },
+    {
+      "timestamp": "2026-12-05T00:00:00Z",
+      "count": 146,
+      "uniques": 71
+    },
+    {
+      "timestamp": "2026-12-06T00:00:00Z",
+      "count": 91,
+      "uniques": 62
+    },
+    {
+      "timestamp": "2026-12-07T00:00:00Z",
+      "count": 186,
+      "uniques": 116
+    },
+    {
+      "timestamp": "2026-12-08T00:00:00Z",
+      "count": 140,
+      "uniques": 94
+    },
+    {
+      "timestamp": "2026-12-09T00:00:00Z",
+      "count": 246,
+      "uniques": 106
+    },
+    {
+      "timestamp": "2026-12-10T00:00:00Z",
+      "count": 184,
+      "uniques": 101
+    },
+    {
+      "timestamp": "2026-12-11T00:00:00Z",
+      "count": 146,
+      "uniques": 104
+    },
+    {
+      "timestamp": "2026-12-12T00:00:00Z",
+      "count": 90,
+      "uniques": 34
+    },
+    {
+      "timestamp": "2026-12-13T00:00:00Z",
+      "count": 108,
+      "uniques": 60
+    },
+    {
+      "timestamp": "2026-12-14T00:00:00Z",
+      "count": 314,
+      "uniques": 167
+    },
+    {
+      "timestamp": "2026-12-15T00:00:00Z",
+      "count": 289,
+      "uniques": 139
+    },
+    {
+      "timestamp": "2026-12-16T00:00:00Z",
+      "count": 263,
+      "uniques": 147
+    },
+    {
+      "timestamp": "2026-12-17T00:00:00Z",
+      "count": 272,
+      "uniques": 134
+    },
+    {
+      "timestamp": "2026-12-18T00:00:00Z",
+      "count": 220,
+      "uniques": 114
+    },
+    {
+      "timestamp": "2026-12-19T00:00:00Z",
+      "count": 75,
+      "uniques": 47
     }
   ]
 }
