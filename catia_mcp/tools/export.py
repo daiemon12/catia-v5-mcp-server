@@ -6,9 +6,12 @@ Also includes screenshot capture.
 
 from __future__ import annotations
 
-import json
+import base64
 import os
+import tempfile
 from typing import Any
+
+from mcp.types import CallToolResult, ImageContent, TextContent
 
 from catia_mcp.connection import CATIAConnection
 
@@ -67,29 +70,42 @@ class ExportTools:
             {
                 "name": "catia_screenshot",
                 "description": (
-                    "Capture a screenshot of the current 3D view and save as image file. "
-                    "Supports JPG, BMP, TIFF (CATIA V5 cannot capture PNG; a .png path "
-                    "is saved as .jpg instead)."
+                    "Capture a screenshot of the current 3D view. Supports JPG, BMP, TIFF "
+                    "(CATIA V5 cannot capture PNG; a .png path is saved as .jpg instead). "
+                    "Set inline_image=true to return the captured image directly as MCP "
+                    "ImageContent for multimodal visual inspection (file_path is optional "
+                    "when inline_image=true)."
                 ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "Output image path (e.g., 'C:/screenshots/part.png')",
+                            "description": (
+                                "Output image path (e.g., 'C:/screenshots/part.jpg'). "
+                                "Required unless inline_image=true."
+                            ),
+                        },
+                        "inline_image": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, also return the image as base64 MCP ImageContent "
+                                "so multimodal models can inspect the 3D view directly "
+                                "(default: false)."
+                            ),
+                            "default": False,
                         },
                         "width": {
                             "type": "integer",
-                            "description": "Image width in pixels (default: 1920)",
+                            "description": "Requested image width in pixels (informational; CATIA captures at active viewport size)",
                             "default": 1920,
                         },
                         "height": {
                             "type": "integer",
-                            "description": "Image height in pixels (default: 1080)",
+                            "description": "Requested image height in pixels (informational; CATIA captures at active viewport size)",
                             "default": 1080,
                         },
                     },
-                    "required": ["file_path"],
                 },
             },
             {
@@ -123,15 +139,16 @@ class ExportTools:
             },
         ]
 
-    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str | CallToolResult:
         match tool_name:
             case "catia_export":
                 return self._export(arguments["file_path"], arguments.get("format"))
             case "catia_screenshot":
                 return self._screenshot(
-                    arguments["file_path"],
+                    arguments.get("file_path"),
                     arguments.get("width", 1920),
                     arguments.get("height", 1080),
+                    inline_image=bool(arguments.get("inline_image", False)),
                 )
             case "catia_set_view":
                 return self._set_view(arguments["view"])
@@ -176,26 +193,67 @@ class ExportTools:
 
         return f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})"
 
-    def _screenshot(self, file_path: str, width: int = 1920, height: int = 1080) -> str:
+    def _screenshot(
+        self,
+        file_path: str | None = None,
+        width: int = 1920,
+        height: int = 1080,
+        *,
+        inline_image: bool = False,
+    ) -> str | CallToolResult:
         self.conn.ensure_connected()
-
-        # Ensure output directory exists
-        output_dir = os.path.dirname(file_path)
-        if output_dir and not os.path.exists(output_dir):
-            os.makedirs(output_dir, exist_ok=True)
+        if not file_path and not inline_image:
+            raise ValueError("file_path is required when inline_image is false.")
 
         # CatCaptureFormat: 2 = TIFF, 4 = BMP, 5 = JPEG (no PNG in CATIA V5)
-        capture_formats = {".jpg": 5, ".jpeg": 5, ".bmp": 4, ".tif": 2, ".tiff": 2}
-        ext = os.path.splitext(file_path)[1].lower()
-        capture_format = capture_formats.get(ext)
-        if capture_format is None:
-            file_path = os.path.splitext(file_path)[0] + ".jpg"
-            capture_format = 5
+        capture_formats = {
+            ".jpg": (5, "image/jpeg"),
+            ".jpeg": (5, "image/jpeg"),
+            ".bmp": (4, "image/bmp"),
+            ".tif": (2, "image/tiff"),
+            ".tiff": (2, "image/tiff"),
+        }
 
-        viewer = self.conn.active_window.ActiveViewer
-        viewer.CaptureToFile(capture_format, file_path)
+        temp_dir: tempfile.TemporaryDirectory[str] | None = None
+        if file_path:
+            output_dir = os.path.dirname(file_path)
+            if output_dir and not os.path.exists(output_dir):
+                os.makedirs(output_dir, exist_ok=True)
+            ext = os.path.splitext(file_path)[1].lower()
+            fmt_info = capture_formats.get(ext)
+            if fmt_info is None:
+                file_path = os.path.splitext(file_path)[0] + ".jpg"
+                fmt_info = (5, "image/jpeg")
+            capture_format, mime_type = fmt_info
+        else:
+            temp_dir = tempfile.TemporaryDirectory(prefix="catia_mcp_shot_")
+            file_path = os.path.join(temp_dir.name, "capture.jpg")
+            capture_format, mime_type = 5, "image/jpeg"
 
-        return f"Screenshot saved to {file_path} ({width}x{height})"
+        try:
+            viewer = self.conn.active_window.ActiveViewer
+            viewer.CaptureToFile(capture_format, file_path)
+
+            if not inline_image:
+                return f"Screenshot saved to {file_path} ({width}x{height})"
+
+            with open(file_path, "rb") as fh:
+                raw_bytes = fh.read()
+            encoded = base64.b64encode(raw_bytes).decode("ascii")
+            summary = (
+                f"Captured 3D viewport ({len(raw_bytes)} bytes, {mime_type})"
+                if temp_dir is not None
+                else f"Screenshot saved to {file_path} ({len(raw_bytes)} bytes, {mime_type})"
+            )
+            return CallToolResult(
+                content=[
+                    TextContent(type="text", text=summary),
+                    ImageContent(type="image", data=encoded, mimeType=mime_type),
+                ]
+            )
+        finally:
+            if temp_dir is not None:
+                temp_dir.cleanup()
 
     def _set_view(self, view: str) -> str:
         self.conn.ensure_connected()
