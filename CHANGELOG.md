@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Added
+- **CATIA 3DEXPERIENCE platform detection and connection layer**
+  (experimental, issue #22 section 5, first slice of #11): the server tells
+  CATIA V5 from 3DEXPERIENCE by the Application members only 3DEXPERIENCE
+  exposes (`GetSessionService` and `ActiveEditor`, resolved without being
+  read or called), never by the window caption, so a V5 document named
+  `3DEXPERIENCE_...` stays V5. `--platform v5|3dx` and `CATIA_MCP_PLATFORM`
+  force it; `catia_diagnose` reports the detected platform and both signals.
+  On 3DEXPERIENCE the active Part, in-work body and selection come from the
+  active editor (3D Shape, or the shape representation of a 3D Part). A
+  busy CATIA during detection is retried, not taken as V5. Document,
+  measurement, assembly, kinematics, drafting and export tools and
+  `catia_circ_pattern` are refused on 3DEXPERIENCE with
+  `UNSUPPORTED_CAPABILITY` until they are ported. V5 behaviour, messages and
+  the 111 tool schemas are unchanged. Offline tests only; awaiting the live table on
+  3DEXPERIENCE R428 and a V5 check.
+
 ### Fixed
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an

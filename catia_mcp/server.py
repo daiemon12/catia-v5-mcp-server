@@ -16,7 +16,8 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
 
-from catia_mcp.connection import CATIAConnection
+from catia_mcp.connection import CATIAConnection, normalize_platform
+from catia_mcp.errors import CATIAToolError
 from catia_mcp.results import operation_result
 from catia_mcp.tools.assembly import AssemblyTools
 from catia_mcp.tools.diagnostics import DiagnosticsTools
@@ -101,11 +102,22 @@ READ_ONLY_TOOLS = frozenset(
 )
 
 
+# Tools of otherwise V5-only modules that work on 3DEXPERIENCE: they only use
+# the active Part, which the connection routes through the active editor.
+READY_ON_3DX = frozenset(
+    {
+        "catia_get_parameters",
+        "catia_set_parameter",
+        "catia_update_part",
+    }
+)
+
+
 class CATIAMCPServer:
-    def __init__(self, read_only: bool = False) -> None:
+    def __init__(self, read_only: bool = False, platform: str | None = None) -> None:
         self.read_only = read_only
         self.server = Server("catia-v5-mcp")
-        self.connection = CATIAConnection()
+        self.connection = CATIAConnection(platform=platform)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="catia-sta")
         self.document_tools = DocumentTools(self.connection)
         self.sketcher_tools = SketcherTools(self.connection)
@@ -131,6 +143,18 @@ class CATIAMCPServer:
             self.measurement_tools,
             self.export_tools,
         ]
+        # Tool families that use the V5 document, SPAWorkbench or product
+        # APIs: refused up front on 3DEXPERIENCE until each is ported and
+        # validated there. Tools of those modules listed in
+        # READY_ON_3DX only reach CATIA through conn.get_active_part().
+        self._v5_only_modules = (
+            self.document_tools,
+            self.drafting_tools,
+            self.export_tools,
+            self.measurement_tools,
+            self.assembly_tools,
+            self.kinematics_tools,
+        )
         self._tool_router: dict[str, Any] = {}
         self._schemas: dict[str, dict] = {}
         for module in self._tool_modules:
@@ -193,12 +217,31 @@ class CATIAMCPServer:
             if name not in {"catia_connect", "catia_disconnect"}:
                 self.connection.ensure_connected()
             stage = "connect" if name == "catia_connect" else "execute"
+            if (
+                name not in {"catia_connect", "catia_disconnect"}
+                and module in self._v5_only_modules
+                and name not in READY_ON_3DX
+                and self.connection.is_3dx
+            ):
+                return failure(
+                    "UNSUPPORTED_CAPABILITY",
+                    f"{name} is not supported on CATIA 3DEXPERIENCE yet by this server. "
+                    "Sketcher, Part Design, GSD and Knowledgeware tools work on the "
+                    "3D Part or 3D Shape open in the active editor; see "
+                    "docs/3dexperience.md. Nothing was changed.",
+                    "validate",
+                    False,
+                    name,
+                )
             result = module.execute(name, arguments)
             if isinstance(result, dict):
                 logger.info("Tool result: %s %s", name, result.get("code"))
                 return structured_result(result)
             logger.info("Tool result: %s", result[:200])
             return CallToolResult(content=[TextContent(type="text", text=result)])
+        except CATIAToolError as error:
+            logger.warning("Tool failed: %s: %s %s", name, error.code, error)
+            return failure(error.code, str(error), stage, error.modified, name)
         except Exception as error:
             logger.exception("Tool failed: %s: %s", name, error)  # noqa: TRY401 -- log preview includes the error message
             code = "UNSUPPORTED_CAPABILITY" if isinstance(error, AttributeError) else "COM_ERROR"
@@ -277,7 +320,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Expose only inspection and measurement tools; nothing can be created, "
         "modified, saved or exported (also: CATIA_MCP_READ_ONLY=1)",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--platform",
+        default=os.environ.get("CATIA_MCP_PLATFORM"),
+        help="CATIA platform: auto (default) detects CATIA V5 or 3DEXPERIENCE on "
+        "connect; v5 or 3dx forces it (also: CATIA_MCP_PLATFORM)",
+    )
+    args = parser.parse_args(argv)
+    try:
+        normalize_platform(args.platform)
+    except ValueError as error:
+        parser.error(str(error))
+    return args
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -291,9 +345,13 @@ def main(argv: list[str] | None = None) -> None:
         from catia_mcp.http_transport import check_bind
 
         check_bind(args.host, args.token)
-        asyncio.run(CATIAMCPServer(args.read_only).run_http(args.host, args.port, args.token))
+        asyncio.run(
+            CATIAMCPServer(args.read_only, platform=args.platform).run_http(
+                args.host, args.port, args.token
+            )
+        )
         return
-    asyncio.run(CATIAMCPServer(args.read_only).run())
+    asyncio.run(CATIAMCPServer(args.read_only, platform=args.platform).run())
 
 
 if __name__ == "__main__":

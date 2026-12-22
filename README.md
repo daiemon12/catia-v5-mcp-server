@@ -256,6 +256,17 @@ tools are exposed: documents can be opened and read, nothing can be created,
 modified, saved or exported. See [SECURITY.md](SECURITY.md) for the network
 behaviour, data flows and the hash-pinned dependency lock file.
 
+### CATIA 3DEXPERIENCE (experimental)
+
+The server detects whether it is attached to CATIA V5 or CATIA
+3DEXPERIENCE from members only the 3DEXPERIENCE Application exposes, never
+from the window caption. Force it with `--platform v5|3dx` (or
+`CATIA_MCP_PLATFORM`). On 3DEXPERIENCE, the Sketcher, Part Design, GSD and
+Knowledgeware tools work on the 3D Part or 3D Shape open in the active
+editor; document, measurement, assembly, kinematics, drafting and export
+tools are refused there with `UNSUPPORTED_CAPABILITY` for now. See
+[docs/3dexperience.md](docs/3dexperience.md).
+
 ### 4. Start CATIA V5
 
 Make sure CATIA V5 is running before asking your agent to interact with it. The server will automatically connect to the running instance.
@@ -545,7 +556,7 @@ This project is open-source. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelin
 - **Drafting** extras: frames and title-block generators, BOM automation
 - **pycatia backend** as alternative to raw win32com
 - **Tests** with COM mocking
-- **3DEXPERIENCE** CATIA support
+- **3DEXPERIENCE** CATIA support beyond the connection layer (see [docs/3dexperience.md](docs/3dexperience.md))
 
 ## Services and support
 

@@ -19,7 +19,8 @@ import os
 import sys
 from typing import Any
 
-from catia_mcp.connection import CATIAConnection
+from catia_mcp.automation import ProbeInconclusive
+from catia_mcp.connection import CATIAConnection, platform_signals
 
 # Factory methods probed on an active Part document. These lists mirror
 # the methods the real tools call, so a probe that fails here fails the
@@ -107,6 +108,7 @@ class DiagnosticsTools:
 
         report: dict[str, Any] = {"python": self._python_info(app)}
         report["catia"] = self._catia_info(app)
+        report["platform"] = self._platform_info(app)
         report["workbenches"] = self._workbench_probe()
         report["factories"] = self._factory_probe()
         report["notes"] = self._notes(report)
@@ -152,12 +154,36 @@ class DiagnosticsTools:
             pass
         return info
 
+    def _platform_info(self, app: Any) -> dict[str, Any]:
+        # The member signals are what auto-detection decided on; reporting
+        # them lets a live report show why a session was taken as V5 or 3DX.
+        return {
+            "detected": self.conn.platform,
+            "label": self.conn.platform_label,
+            "forced": self.conn._forced_platform is not None,
+            "signals": self._signals(app),
+        }
+
+    @staticmethod
+    def _signals(app: Any) -> dict[str, Any]:
+        try:
+            return platform_signals(app)
+        except ProbeInconclusive as error:
+            return {"inconclusive": str(error)}
+
     def _workbench_probe(self) -> dict[str, str]:
         # GetWorkbench is a Document method in the V5 automation model, so
         # probing needs an open document. SPAWorkbench is what the
         # measurement tools rely on. Note that "PartDesign" is NOT a valid
         # GetWorkbench id: Part Design is reached through Part.ShapeFactory,
         # so a GetWorkbench("PartDesign") failure proves nothing.
+        if self.conn.is_3dx:
+            return {
+                "skipped": (
+                    "SPAWorkbench is a CATIA V5 document workbench; 3DEXPERIENCE "
+                    "measures through editor services instead."
+                )
+            }
         try:
             doc = self.conn.active_document
         except Exception:
@@ -187,7 +213,12 @@ class DiagnosticsTools:
         except Exception:
             pass
         part = None
-        if doc is not None:
+        if self.conn.is_3dx:
+            try:
+                part = self.conn.get_active_part()
+            except Exception:
+                pass
+        elif doc is not None:
             try:
                 part = doc.Part
             except Exception:
@@ -205,7 +236,12 @@ class DiagnosticsTools:
         result["hybrid_shape_factory"] = self._probe_methods(
             part, "HybridShapeFactory", _HYBRID_SHAPE_FACTORY_METHODS
         )
-        result["measurable"] = self._measurable_probe(doc, part)
+        if self.conn.is_3dx:
+            result["measurable"] = {
+                "skipped": "The SPAWorkbench Measurable probe applies to CATIA V5 only."
+            }
+        else:
+            result["measurable"] = self._measurable_probe(doc, part)
         return result
 
     def _measurable_probe(self, doc: Any, part: Any) -> dict[str, Any]:
