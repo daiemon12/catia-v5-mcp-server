@@ -163,6 +163,45 @@ class MeasurementTools:
                 },
             },
             {
+                "name": "catia_set_parameters_batch",
+                "description": (
+                    "Set multiple named parameters in the active part in a single call, "
+                    "triggering part.Update() at most once after all values are applied. "
+                    "Much faster and safer than calling catia_set_parameter repeatedly during "
+                    "parametric sweeps or design-of-experiments loops. Optionally returns "
+                    "updated inertia/mass metrics in the same round trip."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "updates": {
+                            "type": "object",
+                            "description": (
+                                "Mapping of full parameter name to new numeric value "
+                                "(e.g. {'Part1\\Pad.1\\FirstLimit\\Length': 50.0})."
+                            ),
+                            "additionalProperties": {"type": "number"},
+                            "minProperties": 1,
+                        },
+                        "update_after": {
+                            "type": "boolean",
+                            "description": "Call part.Update() once after applying all parameters (default: true).",
+                            "default": True,
+                        },
+                        "return_inertia": {
+                            "type": "boolean",
+                            "description": "If true, include updated inertia/mass measurements in the response (default: false).",
+                            "default": False,
+                        },
+                        "density": {
+                            "type": "number",
+                            "description": "Optional material density in kg/m3 used when return_inertia=true.",
+                        },
+                    },
+                    "required": ["updates"],
+                },
+            },
+            {
                 "name": "catia_update_part",
                 "description": "Force update/rebuild of the active part. Recalculates all features.",
                 "inputSchema": {
@@ -184,6 +223,13 @@ class MeasurementTools:
                 return self._get_parameters(arguments.get("filter"))
             case "catia_set_parameter":
                 return self._set_parameter(arguments["name"], arguments["value"])
+            case "catia_set_parameters_batch":
+                return self._set_parameters_batch(
+                    arguments["updates"],
+                    update_after=bool(arguments.get("update_after", True)),
+                    return_inertia=bool(arguments.get("return_inertia", False)),
+                    density=arguments.get("density"),
+                )
             case "catia_update_part":
                 return self._update_part()
             case _:
@@ -465,6 +511,48 @@ class MeasurementTools:
 
         self.conn.refresh_display()
         return f"Parameter '{name}' changed: {old_value} -> {value}"
+
+    def _set_parameters_batch(
+        self,
+        updates: dict[str, float],
+        *,
+        update_after: bool = True,
+        return_inertia: bool = False,
+        density: float | None = None,
+    ) -> str:
+        if not updates:
+            raise ValueError("updates must contain at least one parameter name/value pair.")
+        self.conn.ensure_connected()
+        part = self.conn.get_active_part()
+        params = part.Parameters
+
+        # Resolve all parameters first so an invalid name fails cleanly without partial edits.
+        resolved: list[tuple[str, Any, float]] = []
+        for name, value in updates.items():
+            try:
+                param = params.Item(name)
+            except Exception as exc:
+                raise RuntimeError(f"Parameter '{name}' not found: {exc}") from exc
+            resolved.append((name, param, value))
+
+        changes: list[dict[str, Any]] = []
+        for name, param, value in resolved:
+            old_value = param.Value
+            param.Value = value
+            changes.append({"name": name, "old": old_value, "new": value})
+
+        if update_after:
+            part.Update()
+            self.conn.refresh_display()
+
+        payload: dict[str, Any] = {
+            "count": len(changes),
+            "part_updated": update_after,
+            "updated": changes,
+        }
+        if return_inertia:
+            payload["inertia"] = json.loads(self._get_inertia(density))
+        return json.dumps(payload, indent=2, ensure_ascii=False)
 
     def _update_part(self) -> str:
         self.conn.ensure_connected()
