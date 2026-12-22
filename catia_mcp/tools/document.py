@@ -130,6 +130,20 @@ class DocumentTools:
                     "properties": {},
                 },
             },
+            {
+                "name": "catia_get_selection",
+                "description": (
+                    "Inspect the user's current interactive selection in CATIA V5 "
+                    "(ActiveDocument.Selection / HSO) without clearing or modifying it. "
+                    "Returns each selected item's index, type, name, and parent so tools "
+                    "like catia_fillet, catia_chamfer, catia_shell, catia_draft, and "
+                    "catia_thickness can target user-selected faces or edges via use_selection=true."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -152,6 +166,8 @@ class DocumentTools:
                 return self._list_documents()
             case "catia_get_active_document_info":
                 return self._get_active_document_info()
+            case "catia_get_selection":
+                return self._get_selection()
             case _:
                 raise ValueError(f"Unknown document tool: {tool_name}")
 
@@ -308,3 +324,34 @@ class DocumentTools:
 
         info["type"] = "Unknown"
         return json.dumps(info, indent=2, ensure_ascii=False)
+
+    def _get_selection(self) -> str:
+        doc = self.conn.active_document
+        sel = self.conn.hso
+        items: list[dict[str, Any]] = []
+        count = int(sel.Count)
+        for i in range(1, count + 1):
+            selected = sel.Item(i)
+            entry: dict[str, Any] = {"index": i}
+            try:
+                entry["type"] = str(selected.Type)
+            except Exception:
+                entry["type"] = "Unknown"
+            try:
+                val = selected.Value
+                entry["name"] = str(val.Name)
+                try:
+                    parent = val.Parent
+                    if parent is not None and hasattr(parent, "Name"):
+                        entry["parent"] = str(parent.Name)
+                except Exception:
+                    pass
+            except Exception:
+                entry["name"] = "Unknown"
+            items.append(entry)
+        payload = {
+            "document": str(doc.Name),
+            "count": len(items),
+            "items": items,
+        }
+        return json.dumps(payload, indent=2, ensure_ascii=False)
