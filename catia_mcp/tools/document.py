@@ -14,8 +14,12 @@ from catia_mcp.connection import CATIAConnection
 class DocumentTools:
     """Tools for managing CATIA V5 documents."""
 
+    _MAX_CHECKPOINTS = 20
+
     def __init__(self, connection: CATIAConnection) -> None:
         self.conn = connection
+        self._checkpoints: dict[str, dict[str, Any]] = {}
+        self._checkpoint_seq: int = 0
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
         return [
@@ -130,6 +134,46 @@ class DocumentTools:
                     "properties": {},
                 },
             },
+            {
+                "name": "catia_checkpoint_save",
+                "description": (
+                    "Save a rollback checkpoint for the active CATIA document before risky "
+                    "modeling or parametric exploration. By default captures an in-memory "
+                    "snapshot of Part body features and parameter values; pass backup_path "
+                    "to save a full disk-backed copy via SaveAs."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "checkpoint_id": {
+                            "type": "string",
+                            "description": "Optional custom identifier for this checkpoint (auto-generated if omitted).",
+                        },
+                        "backup_path": {
+                            "type": "string",
+                            "description": "Optional file path for a full SaveAs backup copy (enables full file-level restore).",
+                        },
+                    },
+                },
+            },
+            {
+                "name": "catia_checkpoint_restore",
+                "description": (
+                    "Restore a previously saved checkpoint. For in-memory snapshots, removes "
+                    "features added after the checkpoint (in reverse order), restores modified "
+                    "parameter values, and updates the part. For file-backed checkpoints, closes "
+                    "the active document and reopens the backup file."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "checkpoint_id": {
+                            "type": "string",
+                            "description": "Checkpoint ID to restore. Defaults to the most recently saved checkpoint.",
+                        },
+                    },
+                },
+            },
         ]
 
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
@@ -152,6 +196,15 @@ class DocumentTools:
                 return self._list_documents()
             case "catia_get_active_document_info":
                 return self._get_active_document_info()
+            case "catia_checkpoint_save":
+                return self._checkpoint_save(
+                    checkpoint_id=arguments.get("checkpoint_id"),
+                    backup_path=arguments.get("backup_path"),
+                )
+            case "catia_checkpoint_restore":
+                return self._checkpoint_restore(
+                    checkpoint_id=arguments.get("checkpoint_id"),
+                )
             case _:
                 raise ValueError(f"Unknown document tool: {tool_name}")
 
@@ -308,3 +361,179 @@ class DocumentTools:
 
         info["type"] = "Unknown"
         return json.dumps(info, indent=2, ensure_ascii=False)
+    def _checkpoint_save(
+        self,
+        checkpoint_id: str | None = None,
+        backup_path: str | None = None,
+    ) -> str:
+        self.conn.ensure_connected()
+        doc = self.conn.active_document
+        doc_name = str(doc.Name)
+
+        if not checkpoint_id:
+            self._checkpoint_seq += 1
+            checkpoint_id = f"ckpt-{self._checkpoint_seq}"
+
+        entry: dict[str, Any] = {
+            "checkpoint_id": checkpoint_id,
+            "document": doc_name,
+            "mode": "file_backup" if backup_path else "tree_snapshot",
+        }
+
+        if backup_path:
+            doc.SaveAs(backup_path)
+            entry["backup_path"] = backup_path
+        else:
+            part = self.conn.get_active_part()
+            bodies_snapshot: dict[str, list[str]] = {}
+            bodies = part.Bodies
+            total_features = 0
+            for i in range(1, bodies.Count + 1):
+                body = bodies.Item(i)
+                shapes = body.Shapes
+                names = [str(shapes.Item(j).Name) for j in range(1, shapes.Count + 1)]
+                bodies_snapshot[str(body.Name)] = names
+                total_features += len(names)
+
+            params_snapshot: dict[str, Any] = {}
+            try:
+                params = part.Parameters
+                for i in range(1, params.Count + 1):
+                    param = params.Item(i)
+                    try:
+                        val = param.Value
+                        if isinstance(val, (int, float, str, bool)):
+                            params_snapshot[str(param.Name)] = val
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+            entry["bodies"] = bodies_snapshot
+            entry["parameters"] = params_snapshot
+            entry["features_count"] = total_features
+            entry["parameters_count"] = len(params_snapshot)
+
+        # Keep checkpoint store bounded (FIFO eviction).
+        if checkpoint_id in self._checkpoints:
+            del self._checkpoints[checkpoint_id]
+        elif len(self._checkpoints) >= self._MAX_CHECKPOINTS:
+            oldest_key = next(iter(self._checkpoints))
+            del self._checkpoints[oldest_key]
+        self._checkpoints[checkpoint_id] = entry
+
+        summary = {
+            "checkpoint_id": checkpoint_id,
+            "document": doc_name,
+            "mode": entry["mode"],
+        }
+        if backup_path:
+            summary["backup_path"] = backup_path
+        else:
+            summary["bodies_captured"] = len(entry["bodies"])
+            summary["features_count"] = entry["features_count"]
+            summary["parameters_count"] = entry["parameters_count"]
+        return json.dumps(summary, indent=2, ensure_ascii=False)
+
+    def _checkpoint_restore(self, checkpoint_id: str | None = None) -> str:
+        if not self._checkpoints:
+            raise RuntimeError("No checkpoints have been saved in this session.")
+        if checkpoint_id is None:
+            checkpoint_id = next(reversed(self._checkpoints))
+        if checkpoint_id not in self._checkpoints:
+            available = ", ".join(self._checkpoints.keys())
+            raise RuntimeError(
+                f"Checkpoint '{checkpoint_id}' not found. Available: {available}."
+            )
+
+        entry = self._checkpoints[checkpoint_id]
+        self.conn.ensure_connected()
+
+        if entry["mode"] == "file_backup":
+            backup_path = entry["backup_path"]
+            try:
+                self.conn.active_document.Close()
+            except Exception:
+                pass
+            reopened = self.conn.documents.Open(backup_path)
+            self.conn.refresh_display()
+            return json.dumps(
+                {
+                    "checkpoint_id": checkpoint_id,
+                    "mode": "file_backup",
+                    "document": str(reopened.Name),
+                    "restored_from": backup_path,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+
+        doc = self.conn.active_document
+        if str(doc.Name) != entry["document"]:
+            raise RuntimeError(
+                f"Active document '{doc.Name}' does not match checkpoint '{checkpoint_id}' "
+                f"(saved for '{entry['document']}'). Switch to '{entry['document']}' first."
+            )
+
+        part = self.conn.get_active_part()
+        saved_bodies: dict[str, list[str]] = entry["bodies"]
+        saved_params: dict[str, Any] = entry["parameters"]
+
+        # Delete features added after the checkpoint in reverse order so child features go first.
+        deleted_features: list[str] = []
+        warnings: list[str] = []
+        sel = self.conn.hso
+        bodies = part.Bodies
+        for i in range(1, bodies.Count + 1):
+            body = bodies.Item(i)
+            body_name = str(body.Name)
+            known_names = set(saved_bodies.get(body_name, []))
+            shapes = body.Shapes
+            to_delete: list[tuple[str, Any]] = []
+            for j in range(shapes.Count, 0, -1):
+                shape = shapes.Item(j)
+                sname = str(shape.Name)
+                if sname not in known_names:
+                    to_delete.append((sname, shape))
+            for sname, shape in to_delete:
+                try:
+                    sel.Clear()
+                    sel.Add(shape)
+                    sel.Delete()
+                    deleted_features.append(sname)
+                except Exception as exc:
+                    warnings.append(f"Could not delete feature '{sname}': {exc}")
+                finally:
+                    try:
+                        sel.Clear()
+                    except Exception:
+                        pass
+
+        # Restore parameters whose values changed since the checkpoint.
+        restored_params: list[str] = []
+        try:
+            params = part.Parameters
+            for pname, saved_val in saved_params.items():
+                try:
+                    param = params.Item(pname)
+                    if param.Value != saved_val:
+                        param.Value = saved_val
+                        restored_params.append(pname)
+                except Exception as exc:
+                    warnings.append(f"Could not restore parameter '{pname}': {exc}")
+        except Exception as exc:
+            warnings.append(f"Parameter restore skipped: {exc}")
+
+        part.Update()
+        self.conn.refresh_display()
+
+        payload: dict[str, Any] = {
+            "checkpoint_id": checkpoint_id,
+            "mode": "tree_snapshot",
+            "document": str(doc.Name),
+            "deleted_features": deleted_features,
+            "restored_parameters": restored_params,
+        }
+        if warnings:
+            payload["warnings"] = warnings
+        return json.dumps(payload, indent=2, ensure_ascii=False)
