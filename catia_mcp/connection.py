@@ -7,6 +7,8 @@ Supports connecting to a running instance or launching a new one.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 logger = logging.getLogger("catia_mcp")
@@ -161,6 +163,35 @@ class CATIAConnection:
         """Ensure we have an active CATIA connection, connecting if needed."""
         if not self.is_connected:
             self.connect()
+
+    @contextmanager
+    def suppress_alerts(self) -> Iterator[None]:
+        """Temporarily disable CATIA file/modal alerts during a COM tool call.
+
+        Modal overwrite/save/close dialogs block the single-threaded STA COM
+        worker indefinitely until the caller times out. Restores the prior
+        DisplayFileAlerts flag on exit (including on exceptions).
+        """
+        app = self.app
+        if app is None:
+            yield
+            return
+        previous: Any = None
+        changed = False
+        try:
+            previous = app.DisplayFileAlerts
+            app.DisplayFileAlerts = False
+            changed = True
+        except Exception:
+            pass
+        try:
+            yield
+        finally:
+            if changed:
+                try:
+                    app.DisplayFileAlerts = previous
+                except Exception:
+                    pass
 
     def _get_version(self) -> str:
         """Get CATIA version string."""
