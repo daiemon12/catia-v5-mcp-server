@@ -194,6 +194,9 @@ class CATIAMCPServer:
                 self.connection.ensure_connected()
             stage = "connect" if name == "catia_connect" else "execute"
             result = module.execute(name, arguments)
+            if isinstance(result, CallToolResult):
+                logger.info("Tool result: %s (CallToolResult)", name)
+                return result
             if isinstance(result, dict):
                 logger.info("Tool result: %s %s", name, result.get("code"))
                 return structured_result(result)
