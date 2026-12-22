@@ -193,7 +193,11 @@ class CATIAMCPServer:
             if name not in {"catia_connect", "catia_disconnect"}:
                 self.connection.ensure_connected()
             stage = "connect" if name == "catia_connect" else "execute"
-            result = module.execute(name, arguments)
+            if name in {"catia_connect", "catia_disconnect"}:
+                result = module.execute(name, arguments)
+            else:
+                with self.connection.suppress_alerts():
+                    result = module.execute(name, arguments)
             if isinstance(result, dict):
                 logger.info("Tool result: %s %s", name, result.get("code"))
                 return structured_result(result)
