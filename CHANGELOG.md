@@ -5,6 +5,10 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Interactive Part Design selections now validate edge/face types before any
+  mutation, reject unsupported multi-selection for single-target operations,
+  and report applied versus skipped edges for multi-edge fillets.
+
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
   in/out array that late-bound pywin32 leaves untouched, so
