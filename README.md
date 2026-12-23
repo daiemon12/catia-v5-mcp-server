@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### Interactive selection
+
+`catia_get_selection` exposes the current viewport selection. Fillet accepts multiple selected edges and reports applied versus skipped edges. Chamfer, draft and thickness require exactly one compatible selected target, while shell validates face selections before mutation.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|

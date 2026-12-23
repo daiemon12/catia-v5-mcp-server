@@ -114,10 +114,102 @@ def test_fillet_and_shell_use_selection_targets_hso_references():
             assert sf.fillet_calls == [("ref-A", 1, 3.0)]
             assert added_fillet_refs == ["ref-B"]
 
+            sel._items = [
+                _FakeSelectedElement("Face", "Face.A", "PartBody", "face-A"),
+                _FakeSelectedElement("Face", "Face.B", "PartBody", "face-B"),
+            ]
             res2 = await server.call_tool("catia_shell", {"thickness": 2.0, "use_selection": True})
             assert not res2.isError
-            assert sf.shell_calls == [("ref-A", 2.0, 0)]
-            assert added_shell_refs == ["ref-B"]
+            assert sf.shell_calls == [("face-A", 2.0, 0)]
+            assert added_shell_refs == ["face-B"]
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_selection_type_and_cardinality_are_validated_before_mutation():
+    async def run():
+        server = CATIAMCPServer()
+        main_body = SimpleNamespace(Name="PartBody")
+        part = SimpleNamespace(
+            MainBody=main_body,
+            InWorkObject=main_body,
+            ShapeFactory=SimpleNamespace(),
+            UpdateObject=lambda _obj: None,
+        )
+        sel = _FakeSelection([
+            _FakeSelectedElement("Face", "Face.1", "PartBody", "face-1"),
+        ])
+        doc = SimpleNamespace(Name="Bracket.CATPart", Part=part, Selection=sel)
+        server.connection.app = SimpleNamespace(
+            Caption="CATIA V5",
+            ActiveDocument=doc,
+            ActiveWindow=SimpleNamespace(ActiveViewer=SimpleNamespace(Reframe=lambda: None)),
+        )
+        try:
+            wrong_type = await server.call_tool(
+                "catia_chamfer", {"length": 2.0, "use_selection": True}
+            )
+            assert wrong_type.isError
+            assert "require a edge" in wrong_type.content[0].text
+
+            sel._items = [
+                _FakeSelectedElement("Edge", "Edge.1", "PartBody", "edge-1"),
+                _FakeSelectedElement("Edge", "Edge.2", "PartBody", "edge-2"),
+            ]
+            too_many = await server.call_tool(
+                "catia_chamfer", {"length": 2.0, "use_selection": True}
+            )
+            assert too_many.isError
+            assert "at most 1" in too_many.content[0].text
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_fillet_reports_rejected_selected_edges():
+    class _Fillet:
+        Name = "EdgeFillet.1"
+
+        def AddObjectToFillet(self, ref: object) -> None:
+            if ref == "bad-ref":
+                raise RuntimeError("edge is not filletable")
+
+    class _ShapeFactory:
+        def AddNewSolidEdgeFilletWithConstantRadius(self, ref, _prop, _radius):
+            assert ref == "good-ref"
+            return _Fillet()
+
+    async def run():
+        server = CATIAMCPServer()
+        body = SimpleNamespace(Name="PartBody")
+        part = SimpleNamespace(
+            MainBody=body,
+            InWorkObject=body,
+            ShapeFactory=_ShapeFactory(),
+            UpdateObject=lambda _obj: None,
+        )
+        selection = _FakeSelection([
+            _FakeSelectedElement("Edge", "Edge.good", "PartBody", "good-ref"),
+            _FakeSelectedElement("Edge", "Edge.bad", "PartBody", "bad-ref"),
+        ])
+        server.connection.app = SimpleNamespace(
+            Caption="CATIA V5",
+            ActiveDocument=SimpleNamespace(
+                Name="Bracket.CATPart", Part=part, Selection=selection
+            ),
+            ActiveWindow=SimpleNamespace(ActiveViewer=SimpleNamespace(Reframe=lambda: None)),
+        )
+        try:
+            result = await server.call_tool(
+                "catia_fillet", {"radius": 3.0, "use_selection": True}
+            )
+            assert not result.isError
+            text = result.content[0].text
+            assert "Applied: Edge.good" in text
+            assert "Skipped: Edge.bad: edge is not filletable" in text
         finally:
             await server.close()
 
