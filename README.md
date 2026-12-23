@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### Atomic parameter batches
+
+`catia_set_parameters_batch` resolves every parameter before mutation and restores all values if assignment or `part.Update()` fails.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|
@@ -442,6 +447,7 @@ CATIA V5 Application
 | `catia_get_bounding_box` | Bounding box from a vertex sweep of the final shape |
 | `catia_get_parameters` | List all parameters |
 | `catia_set_parameter` | Modify a parameter value |
+| `catia_set_parameters_batch` | Atomically modify multiple parameters and restore on failure |
 | `catia_update_part` | Force rebuild |
 
 ### Export Tools (4)
