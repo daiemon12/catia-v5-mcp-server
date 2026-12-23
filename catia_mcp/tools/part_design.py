@@ -1112,6 +1112,7 @@ class PartDesignTools:
         # parameter object whose .Value is assigned.
         hole = sf.AddNewHoleFromSketch(sketch, depth)
         hole.Diameter.Value = diameter
+        hole.BottomLimit.Dimension.Value = depth
         hole.BottomType = 0  # catFlatBottom
 
         reversed_note = ""
