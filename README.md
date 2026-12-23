@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### Screenshot inline output
+
+`catia_screenshot` with `inline_image=true` returns native MCP `ImageContent` and accepts JPEG output only. A missing or empty CATIA capture is reported as an error.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|

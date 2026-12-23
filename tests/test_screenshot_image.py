@@ -62,7 +62,7 @@ def test_screenshot_inline_image_with_file_path(tmp_path):
         server = CATIAMCPServer()
         app = _FakeApp()
         server.connection.app = app
-        out = tmp_path / "shot.png"
+        out = tmp_path / "shot.jpg"
         try:
             res = await server.call_tool(
                 "catia_screenshot", {"file_path": str(out), "inline_image": True}
@@ -70,7 +70,7 @@ def test_screenshot_inline_image_with_file_path(tmp_path):
             assert not res.isError
             assert isinstance(res.content[1], ImageContent)
             assert res.content[1].mimeType == "image/jpeg"
-            assert (tmp_path / "shot.jpg").read_bytes() == FAKE_JPEG
+            assert out.read_bytes() == FAKE_JPEG
         finally:
             await server.close()
 
@@ -102,6 +102,50 @@ def test_screenshot_rejects_missing_path_when_inline_false():
         try:
             res = await server.call_tool("catia_screenshot", {})
             assert res.isError
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_screenshot_rejects_non_jpeg_inline_path(tmp_path):
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = _FakeApp()
+        try:
+            res = await server.call_tool(
+                "catia_screenshot",
+                {"file_path": str(tmp_path / "shot.tif"), "inline_image": True},
+            )
+            assert res.isError
+            assert "only supports JPEG" in res.content[0].text
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_screenshot_rejects_empty_capture(tmp_path):
+    class _EmptyViewer(_FakeViewer):
+        def CaptureToFile(self, fmt: int, path: str) -> None:
+            self.captures.append((fmt, path))
+            open(path, "wb").close()
+
+    class _EmptyApp(_FakeApp):
+        def __init__(self) -> None:
+            self.Caption = "CATIA V5"
+            self.ActiveWindow = _FakeWindow()
+            self.ActiveWindow.ActiveViewer = _EmptyViewer()
+
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = _EmptyApp()
+        try:
+            res = await server.call_tool(
+                "catia_screenshot", {"file_path": str(tmp_path / "empty.jpg")}
+            )
+            assert res.isError
+            assert "non-empty screenshot" in res.content[0].text
         finally:
             await server.close()
 
