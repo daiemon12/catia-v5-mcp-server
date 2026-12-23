@@ -17,8 +17,12 @@ def operation_result(
     operation_id: str | None = None,
     diagnostics: list[dict[str, Any]] | None = None,
     warnings: list[str] | None = None,
+    effects: dict[str, Any] | None = None,
+    next_actions: list[str] | None = None,
 ) -> dict[str, Any]:
-    if modified is None:
+    if next_actions is not None:
+        next_actions = list(next_actions)
+    elif modified is None:
         next_actions = ["Inspect the CATIA model before retrying; model changes were not verified"]
     elif not ok and modified:
         next_actions = ["Inspect partial model changes; recovery is manual"]
@@ -31,7 +35,7 @@ def operation_result(
         "tool": tool,
         "message": message,
         "data": data,
-        "effects": {"modified": modified},
+        "effects": {"modified": modified, **(effects or {})},
         "diagnostics": diagnostics or [],
         "warnings": warnings or [],
         "recovery": {

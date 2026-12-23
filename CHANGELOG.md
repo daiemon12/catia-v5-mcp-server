@@ -90,6 +90,19 @@ All notable changes to this project are documented here.
   `OpenEdition()` returning `None` is retried once.
 
 ### Changed
+- **Material-removing tools check their effect** (#29): `catia_pocket`,
+  `catia_hole`, `catia_groove` and `catia_split_solid` measure the body
+  volume before and after and return a structured result with
+  `volume_before_mm3`, `volume_after_mm3` and `volume_delta_mm3`.
+  `FEATURE_NO_EFFECT` (volume unchanged) and `WRONG_GEOMETRY_EFFECT`
+  (material added, or a split that keeps no material) are errors
+  (`isError`). The tool never deletes: the feature stays in the tree with
+  `effects.modified=true`, so the agent can fix it or remove it with
+  `catia_delete_feature`. An unmeasurable volume stays a success with an
+  "unverified" warning. `catia_hole` without `reverse` now reverses once
+  when it removes nothing, like `catia_pocket` without `direction`. The
+  pocket, hole and groove measure the body their sketch belongs to.
+  Contributed by @Fl0x23.
 - CATIA calls and connection cleanup run serially on one STA worker. Ordinary
   errors and client cancellations do not lock the server; queued calls run after
   the current operation completes. Cancellation does not cancel a COM call.
