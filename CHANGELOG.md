@@ -12,6 +12,11 @@ All notable changes to this project are documented here.
   automation help.
 
 ### Fixed
+- **`catia_new_part` ignored its `name`**: CATIA V5 rejects `Part.Name`, so
+  every new part kept its default name. The name is now applied through the
+  root product's `PartNumber`, which also names the document. If an open part
+  already uses it, the default name is kept and reported. Live-verified on
+  V5R19 SP2. Contributed by @Fl0x23 in #30.
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
   in/out array that late-bound pywin32 leaves untouched, so
