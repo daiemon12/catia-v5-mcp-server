@@ -59,7 +59,7 @@ def make_measurement(mass, spa):
     return tools, scripts
 
 
-@pytest.mark.parametrize("mass", [None, 0, 0.0])
+@pytest.mark.parametrize("mass", [0, 0.0])
 def test_body_has_solid_false_without_mass(mass):
     app, _ = make_app(mass)
     assert body_has_solid(app, FakeSPA(), object()) is False
@@ -70,11 +70,54 @@ def test_body_has_solid_true_with_mass():
     assert body_has_solid(app, FakeSPA(), object()) is True
 
 
-def test_solid_check_removes_its_inertia_object():
-    assert "Inertias.Remove" in measurement._VBS_SOLID_MASS
+@pytest.mark.parametrize("mass", [-1, -1.0, None])
+def test_body_has_solid_raises_when_check_fails(mass):
+    """A failed check must not be reported as an empty body."""
+    app, _ = make_app(mass)
+    with pytest.raises(RuntimeError, match="Could not check"):
+        body_has_solid(app, FakeSPA(), object())
 
 
-@pytest.mark.parametrize("mass", [None, 0.0])
+def test_solid_check_script_tells_no_solid_from_failure():
+    script = measurement._VBS_SOLID_MASS
+    assert "Inertias.Remove" in script
+    assert "dMass = -1" in script  # default: the check failed
+    assert "Err.Number = -2147467259" in script  # E_FAIL on Mass: no solid
+
+
+def test_get_inertia_reports_unavailable_when_check_fails(monkeypatch):
+    spa = FakeSPA()
+    tools, _ = make_measurement(-1, spa)
+    monkeypatch.setattr(measurement, "_bound_measurable", lambda m: m)
+    result = json.loads(tools.execute("catia_get_inertia", {}))
+    assert spa.measured == []
+    assert result["volume_mm3"].startswith("unavailable")
+
+
+def test_body_volume_is_unknown_when_check_fails():
+    """None makes catia_pocket report 'unverified' instead of flipping."""
+    spa = FakeSPA()
+    tools, part = make_part_design(-1, spa)
+    assert tools._body_volume_mm3(part, object()) is None
+    assert spa.measured == []
+
+
+def test_diagnose_reports_unavailable_when_check_fails():
+    spa = FakeSPA()
+    app, _ = make_app(-1)
+    body = SimpleNamespace(Name="PartBody")
+    part = SimpleNamespace(
+        Bodies=SimpleNamespace(Item=lambda i: body),
+        CreateReferenceFromObject=lambda obj: ("ref", obj),
+    )
+    doc = SimpleNamespace(GetWorkbench=lambda name: spa)
+    tools = DiagnosticsTools(SimpleNamespace(app=app))
+    probe = tools._measurable_probe(doc, part)
+    assert spa.measured == []
+    assert probe["measurable"].startswith("unavailable")
+
+
+@pytest.mark.parametrize("mass", [0, 0.0])
 def test_get_inertia_on_body_without_solid_never_calls_measurable(monkeypatch, mass):
     spa = FakeSPA()
     tools, _ = make_measurement(mass, spa)
@@ -104,7 +147,7 @@ def make_part_design(mass, spa):
 
 def test_body_volume_of_body_without_solid_is_zero_without_measurable(monkeypatch):
     spa = FakeSPA()
-    tools, part = make_part_design(None, spa)
+    tools, part = make_part_design(0, spa)
     assert tools._body_volume_mm3(part, object()) == 0.0
     assert spa.measured == []
 
@@ -119,7 +162,7 @@ def test_body_volume_of_solid_body_is_measured(monkeypatch):
 
 def test_diagnose_does_not_probe_body_without_solid():
     spa = FakeSPA()
-    app, _ = make_app(None)
+    app, _ = make_app(0)
     body = SimpleNamespace(Name="PartBody")
     part = SimpleNamespace(
         Bodies=SimpleNamespace(Item=lambda i: body),

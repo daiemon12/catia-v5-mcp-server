@@ -43,18 +43,31 @@ def _bound_measurable(measurable: Any) -> Any:
 # (empty, sketches or surfaces only, or only deactivated or failed features)
 # leaves that body unmeasurable through Measurable for the rest of the
 # session, even after solid features are added. Only saving and reopening
-# the document clears it. SPAWorkbench.Inertias does not trigger the bug and
-# reports no mass for such a body, so it serves as the gate. The Inertia
-# object it creates is removed again so none accumulate in the document.
+# the document clears it. SPAWorkbench.Inertias does not trigger the bug, so
+# it serves as the gate. The Inertia object it creates is removed again so
+# none accumulate in the document.
+#
+# Live on V5R19 SP2, Inertias.Add succeeds for any body; only Inertia.Mass
+# tells the cases apart:
+#   body with a solid                       -> the mass (> 0)
+#   empty, sketch only, feature deactivated -> fails with E_FAIL (-2147467259)
+#   not a body at all                       -> fails with E_NOINTERFACE
+# So E_FAIL on Mass means "no solid" (0). Any other failure, including a
+# failing Inertias.Add, means the check could not run (-1), which must not
+# be mistaken for an empty body.
 _VBS_SOLID_MASS = (
     "Public Function catia_mcp_solid_mass(oSPA, oBody)\n"
     "    Dim oInertia, dMass\n"
-    "    dMass = 0\n"
+    "    dMass = -1\n"
     "    On Error Resume Next\n"
     "    Set oInertia = oSPA.Inertias.Add(oBody)\n"
     "    If Err.Number = 0 Then\n"
     "        dMass = oInertia.Mass\n"
-    "        If Err.Number <> 0 Then dMass = 0\n"
+    "        If Err.Number = -2147467259 Then\n"
+    "            dMass = 0\n"
+    "        ElseIf Err.Number <> 0 Then\n"
+    "            dMass = -1\n"
+    "        End If\n"
     "        Err.Clear\n"
     "        oSPA.Inertias.Remove oSPA.Inertias.Count\n"
     "    End If\n"
@@ -73,7 +86,12 @@ def body_has_solid(app: Any, spa: Any, body: Any) -> bool:
     mass = app.SystemService.Evaluate(
         _VBS_SOLID_MASS, 0, "catia_mcp_solid_mass", [spa, body]
     )
-    return mass is not None and float(mass) > 0
+    if mass is None or float(mass) < 0:
+        raise RuntimeError(
+            "Could not check whether the body has a solid: "
+            "SPAWorkbench.Inertias did not return a mass."
+        )
+    return float(mass) > 0
 
 
 def body_measurable(app: Any, spa: Any, part: Any, body: Any) -> Any | None:
