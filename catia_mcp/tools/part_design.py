@@ -276,6 +276,14 @@ class PartDesignTools:
                             "description": "Whether to add threading (default: false)",
                             "default": False,
                         },
+                        "reverse": {
+                            "type": "boolean",
+                            "description": (
+                                "Drill in the opposite direction to CATIA's default "
+                                "(use when the hole points away from the material; default: false)"
+                            ),
+                            "default": False,
+                        },
                         "sketch_name": {
                             "type": "string",
                             "description": "Sketch containing the hole center point",
@@ -1106,6 +1114,21 @@ class PartDesignTools:
         hole.Diameter.Value = diameter
         hole.BottomType = 0  # catFlatBottom
 
+        reversed_note = ""
+        if args.get("reverse", False):
+            # Hole.Reverse() (no arguments, "Reverses the hole direction";
+            # PartTypeLib / V5Automation help, V5R19) flips the drilling
+            # direction. Fail loudly rather than drill the wrong way.
+            try:
+                hole.Reverse()
+            except Exception as error:
+                raise RuntimeError(
+                    f"Hole '{hole.Name}' was created but CATIA rejected reversing its "
+                    f"direction ({error}), so it drills in the default direction. Delete it "
+                    "with catia_delete_feature or retry without 'reverse'."
+                ) from error
+            reversed_note = " Direction reversed."
+
         hole_type = args.get("type", "simple")
         type_map = {"simple": 0, "tapered": 1, "counterbored": 2, "countersunk": 3}
         type_note = ""
@@ -1142,7 +1165,10 @@ class PartDesignTools:
                 ) from error
             type_note += " Threaded."
         self.conn.refresh_display()
-        return f"Hole created: D{diameter} mm, depth {depth} mm. Feature: '{hole.Name}'.{type_note}"
+        return (
+            f"Hole created: D{diameter} mm, depth {depth} mm. "
+            f"Feature: '{hole.Name}'.{reversed_note}{type_note}"
+        )
 
     def _rect_pattern(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()

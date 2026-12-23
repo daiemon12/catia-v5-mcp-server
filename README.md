@@ -371,7 +371,7 @@ CATIA V5 Application
 | `catia_groove` | Groove (revolution cut) |
 | `catia_fillet` | Fillet (edge rounding) |
 | `catia_chamfer` | Chamfer (edge bevel) |
-| `catia_hole` | Hole (simple, counterbored, countersunk) |
+| `catia_hole` | Hole (simple, counterbored, countersunk), optionally reversed |
 | `catia_rect_pattern` | Rectangular pattern |
 | `catia_circ_pattern` | Circular pattern around a chosen axis and center |
 | `catia_user_pattern` | User pattern: copies placed on the points of a sketch |
