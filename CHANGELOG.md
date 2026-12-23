@@ -5,6 +5,10 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- `catia_set_parameters_batch` is transactional at the server boundary. A failed
+  assignment or `part.Update()` restores every value changed by the call and
+  reports whether restoration succeeded.
+
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
   in/out array that late-bound pywin32 leaves untouched, so
