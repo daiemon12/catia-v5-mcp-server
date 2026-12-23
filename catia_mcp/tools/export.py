@@ -73,8 +73,8 @@ class ExportTools:
                     "Capture a screenshot of the current 3D view. Supports JPG, BMP, TIFF "
                     "(CATIA V5 cannot capture PNG; a .png path is saved as .jpg instead). "
                     "Set inline_image=true to return the captured image directly as MCP "
-                    "ImageContent for multimodal visual inspection (file_path is optional "
-                    "when inline_image=true)."
+                    "ImageContent for multimodal visual inspection. Inline output only "
+                    "accepts JPEG paths (file_path is optional when inline_image=true)."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -104,6 +104,11 @@ class ExportTools:
                             "type": "integer",
                             "description": "Requested image height in pixels (informational; CATIA captures at active viewport size)",
                             "default": 1080,
+                        },
+                        "overwrite": {
+                            "type": "boolean",
+                            "description": "Allow replacing an existing screenshot path (default: false).",
+                            "default": False,
                         },
                     },
                 },
@@ -149,6 +154,7 @@ class ExportTools:
                     arguments.get("width", 1920),
                     arguments.get("height", 1080),
                     inline_image=bool(arguments.get("inline_image", False)),
+                    overwrite=bool(arguments.get("overwrite", False)),
                 )
             case "catia_set_view":
                 return self._set_view(arguments["view"])
@@ -200,6 +206,7 @@ class ExportTools:
         height: int = 1080,
         *,
         inline_image: bool = False,
+        overwrite: bool = False,
     ) -> str | CallToolResult:
         self.conn.ensure_connected()
         if not file_path and not inline_image:
@@ -220,10 +227,20 @@ class ExportTools:
             if output_dir and not os.path.exists(output_dir):
                 os.makedirs(output_dir, exist_ok=True)
             ext = os.path.splitext(file_path)[1].lower()
+            if inline_image and ext not in {".jpg", ".jpeg"}:
+                raise ValueError(
+                    "inline_image=true only supports JPEG output (.jpg or .jpeg). "
+                    "BMP and TIFF are not accepted for inline MCP image content."
+                )
             fmt_info = capture_formats.get(ext)
             if fmt_info is None:
                 file_path = os.path.splitext(file_path)[0] + ".jpg"
                 fmt_info = (5, "image/jpeg")
+            if os.path.exists(file_path) and not overwrite:
+                raise FileExistsError(
+                    f"Refusing to replace existing screenshot '{file_path}'. "
+                    "Pass overwrite=true to confirm replacement."
+                )
             capture_format, mime_type = fmt_info
         else:
             temp_dir = tempfile.TemporaryDirectory(prefix="catia_mcp_shot_")
@@ -233,6 +250,11 @@ class ExportTools:
         try:
             viewer = self.conn.active_window.ActiveViewer
             viewer.CaptureToFile(capture_format, file_path)
+
+            if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+                raise RuntimeError(
+                    f"CATIA did not produce a non-empty screenshot at '{file_path}'."
+                )
 
             if not inline_image:
                 return f"Screenshot saved to {file_path} ({width}x{height})"
