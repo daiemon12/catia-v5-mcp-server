@@ -5,6 +5,11 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Checkpoints now use a file copy of a saved CATPart. Restore locates the target
+  by full path, protects unsaved edits, replaces the file atomically, and reopens
+  only that document. In-memory name matching and active-document closing are no
+  longer used.
+
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
   in/out array that late-bound pywin32 leaves untouched, so

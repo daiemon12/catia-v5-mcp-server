@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### File-backed checkpoints
+
+`catia_checkpoint_save` supports saved CATPart files only. It copies the source without `SaveAs`. Restore finds the open document by full path, protects unsaved edits, replaces the file atomically and reopens it. Assemblies are outside this checkpoint scope.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|

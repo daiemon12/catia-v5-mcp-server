@@ -6,6 +6,10 @@ Create, open, save, close, and list documents (Part, Product, Drawing).
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
@@ -20,6 +24,21 @@ class DocumentTools:
         self.conn = connection
         self._checkpoints: dict[str, dict[str, Any]] = {}
         self._checkpoint_seq: int = 0
+        self._checkpoint_dir = Path(tempfile.mkdtemp(prefix="catia_mcp_checkpoints_"))
+        self._owned_checkpoint_paths: set[Path] = set()
+
+    def cleanup(self) -> None:
+        """Remove session-owned checkpoint files when the server shuts down."""
+        for path in self._owned_checkpoint_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        self._owned_checkpoint_paths.clear()
+        try:
+            self._checkpoint_dir.rmdir()
+        except OSError:
+            pass
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
         return [
@@ -137,10 +156,9 @@ class DocumentTools:
             {
                 "name": "catia_checkpoint_save",
                 "description": (
-                    "Save a rollback checkpoint for the active CATIA document before risky "
-                    "modeling or parametric exploration. By default captures an in-memory "
-                    "snapshot of Part body features and parameter values; pass backup_path "
-                    "to save a full disk-backed copy via SaveAs."
+                    "Save a file-backed rollback checkpoint for a saved CATPart before risky "
+                    "modeling or parametric exploration. The source document remains open and "
+                    "unchanged because the checkpoint is made by copying its file."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -151,7 +169,12 @@ class DocumentTools:
                         },
                         "backup_path": {
                             "type": "string",
-                            "description": "Optional file path for a full SaveAs backup copy (enables full file-level restore).",
+                            "description": "Optional destination for the checkpoint copy. A session-owned path is generated when omitted.",
+                        },
+                        "overwrite": {
+                            "type": "boolean",
+                            "description": "Allow replacing an existing checkpoint file (default: false).",
+                            "default": False,
                         },
                     },
                 },
@@ -159,10 +182,9 @@ class DocumentTools:
             {
                 "name": "catia_checkpoint_restore",
                 "description": (
-                    "Restore a previously saved checkpoint. For in-memory snapshots, removes "
-                    "features added after the checkpoint (in reverse order), restores modified "
-                    "parameter values, and updates the part. For file-backed checkpoints, closes "
-                    "the active document and reopens the backup file."
+                    "Restore a previously saved file-backed CATPart checkpoint. The document is "
+                    "located by its full path, closed only after saved-state checks, replaced by "
+                    "the checkpoint copy, and reopened."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -170,6 +192,11 @@ class DocumentTools:
                         "checkpoint_id": {
                             "type": "string",
                             "description": "Checkpoint ID to restore. Defaults to the most recently saved checkpoint.",
+                        },
+                        "discard_unsaved": {
+                            "type": "boolean",
+                            "description": "Explicitly discard unsaved changes in the target document before restore (default: false).",
+                            "default": False,
                         },
                     },
                 },
@@ -200,10 +227,12 @@ class DocumentTools:
                 return self._checkpoint_save(
                     checkpoint_id=arguments.get("checkpoint_id"),
                     backup_path=arguments.get("backup_path"),
+                    overwrite=bool(arguments.get("overwrite", False)),
                 )
             case "catia_checkpoint_restore":
                 return self._checkpoint_restore(
                     checkpoint_id=arguments.get("checkpoint_id"),
+                    discard_unsaved=bool(arguments.get("discard_unsaved", False)),
                 )
             case _:
                 raise ValueError(f"Unknown document tool: {tool_name}")
@@ -361,81 +390,135 @@ class DocumentTools:
 
         info["type"] = "Unknown"
         return json.dumps(info, indent=2, ensure_ascii=False)
+    @staticmethod
+    def _normalized_document_path(doc: Any) -> str:
+        try:
+            raw_path = str(doc.FullName)
+        except Exception as exc:
+            raise RuntimeError(
+                "Checkpointing requires a CATPart that has already been saved to disk."
+            ) from exc
+        if not raw_path or raw_path.lower() in {"unsaved", "unknown"}:
+            raise RuntimeError(
+                "Checkpointing requires a CATPart that has already been saved to disk."
+            )
+        return os.path.normcase(os.path.abspath(raw_path))
+
+    @staticmethod
+    def _require_saved_part(doc: Any) -> str:
+        try:
+            _ = doc.Part
+        except Exception as exc:
+            raise RuntimeError(
+                "Checkpointing currently supports saved CATPart documents only."
+            ) from exc
+        if getattr(doc, "Saved", None) is not True:
+            raise RuntimeError(
+                f"Document '{getattr(doc, 'Name', '<unknown>')}' has unsaved changes. "
+                "Save it before creating a checkpoint."
+            )
+        path = DocumentTools._normalized_document_path(doc)
+        if not os.path.isfile(path):
+            raise RuntimeError(f"Checkpoint source file does not exist: '{path}'")
+        return path
+
+    def _find_document_by_path(self, path: str) -> Any | None:
+        target = os.path.normcase(os.path.abspath(path))
+        docs = self.conn.documents
+        for index in range(1, int(docs.Count) + 1):
+            candidate = docs.Item(index)
+            try:
+                candidate_path = self._normalized_document_path(candidate)
+            except RuntimeError:
+                continue
+            if candidate_path == target:
+                return candidate
+        return None
+
     def _checkpoint_save(
         self,
         checkpoint_id: str | None = None,
         backup_path: str | None = None,
+        *,
+        overwrite: bool = False,
     ) -> str:
         self.conn.ensure_connected()
         doc = self.conn.active_document
-        doc_name = str(doc.Name)
+        source_path = self._require_saved_part(doc)
 
-        if not checkpoint_id:
-            self._checkpoint_seq += 1
-            checkpoint_id = f"ckpt-{self._checkpoint_seq}"
+        self._checkpoint_seq += 1
+        checkpoint_id = checkpoint_id or f"ckpt-{self._checkpoint_seq}"
+        if checkpoint_id in self._checkpoints and not overwrite:
+            raise FileExistsError(
+                f"Checkpoint '{checkpoint_id}' already exists. "
+                "Pass overwrite=true to replace it."
+            )
 
-        entry: dict[str, Any] = {
-            "checkpoint_id": checkpoint_id,
-            "document": doc_name,
-            "mode": "file_backup" if backup_path else "tree_snapshot",
-        }
+        target = (
+            Path(os.path.abspath(backup_path))
+            if backup_path
+            else self._checkpoint_dir / f"checkpoint-{self._checkpoint_seq}.CATPart"
+        )
+        if target.exists() and not overwrite:
+            raise FileExistsError(
+                f"Checkpoint file already exists: '{target}'. "
+                "Pass overwrite=true to replace it."
+            )
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source_path, target)
 
-        if backup_path:
-            doc.SaveAs(backup_path)
-            entry["backup_path"] = backup_path
-        else:
-            part = self.conn.get_active_part()
-            bodies_snapshot: dict[str, list[str]] = {}
-            bodies = part.Bodies
-            total_features = 0
-            for i in range(1, bodies.Count + 1):
-                body = bodies.Item(i)
-                shapes = body.Shapes
-                names = [str(shapes.Item(j).Name) for j in range(1, shapes.Count + 1)]
-                bodies_snapshot[str(body.Name)] = names
-                total_features += len(names)
-
-            params_snapshot: dict[str, Any] = {}
+        previous = self._checkpoints.get(checkpoint_id)
+        if previous and previous.get("owned_backup"):
+            self._owned_checkpoint_paths.discard(Path(previous["backup_path"]))
             try:
-                params = part.Parameters
-                for i in range(1, params.Count + 1):
-                    param = params.Item(i)
-                    try:
-                        val = param.Value
-                        if isinstance(val, (int, float, str, bool)):
-                            params_snapshot[str(param.Name)] = val
-                    except Exception:
-                        pass
-            except Exception:
+                Path(previous["backup_path"]).unlink(missing_ok=True)
+            except OSError:
                 pass
 
-            entry["bodies"] = bodies_snapshot
-            entry["parameters"] = params_snapshot
-            entry["features_count"] = total_features
-            entry["parameters_count"] = len(params_snapshot)
+        owned_backup = target.parent == self._checkpoint_dir
+        if owned_backup:
+            self._owned_checkpoint_paths.add(target)
+        entry: dict[str, Any] = {
+            "checkpoint_id": checkpoint_id,
+            "document": str(doc.Name),
+            "document_type": "CATPart",
+            "source_path": source_path,
+            "backup_path": str(target),
+            "owned_backup": owned_backup,
+        }
 
-        # Keep checkpoint store bounded (FIFO eviction).
         if checkpoint_id in self._checkpoints:
             del self._checkpoints[checkpoint_id]
         elif len(self._checkpoints) >= self._MAX_CHECKPOINTS:
             oldest_key = next(iter(self._checkpoints))
-            del self._checkpoints[oldest_key]
+            oldest = self._checkpoints.pop(oldest_key)
+            if oldest.get("owned_backup"):
+                old_path = Path(oldest["backup_path"])
+                self._owned_checkpoint_paths.discard(old_path)
+                try:
+                    old_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         self._checkpoints[checkpoint_id] = entry
 
-        summary = {
-            "checkpoint_id": checkpoint_id,
-            "document": doc_name,
-            "mode": entry["mode"],
-        }
-        if backup_path:
-            summary["backup_path"] = backup_path
-        else:
-            summary["bodies_captured"] = len(entry["bodies"])
-            summary["features_count"] = entry["features_count"]
-            summary["parameters_count"] = entry["parameters_count"]
-        return json.dumps(summary, indent=2, ensure_ascii=False)
+        return json.dumps(
+            {
+                "checkpoint_id": checkpoint_id,
+                "document": str(doc.Name),
+                "source_path": source_path,
+                "backup_path": str(target),
+                "mode": "file_backup",
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
 
-    def _checkpoint_restore(self, checkpoint_id: str | None = None) -> str:
+    def _checkpoint_restore(
+        self,
+        checkpoint_id: str | None = None,
+        *,
+        discard_unsaved: bool = False,
+    ) -> str:
         if not self._checkpoints:
             raise RuntimeError("No checkpoints have been saved in this session.")
         if checkpoint_id is None:
@@ -447,93 +530,47 @@ class DocumentTools:
             )
 
         entry = self._checkpoints[checkpoint_id]
+        backup_path = entry["backup_path"]
+        source_path = entry["source_path"]
+        if not os.path.isfile(backup_path):
+            raise RuntimeError(f"Checkpoint file does not exist: '{backup_path}'")
+
         self.conn.ensure_connected()
-
-        if entry["mode"] == "file_backup":
-            backup_path = entry["backup_path"]
-            try:
-                self.conn.active_document.Close()
-            except Exception:
-                pass
-            reopened = self.conn.documents.Open(backup_path)
-            self.conn.refresh_display()
-            return json.dumps(
-                {
-                    "checkpoint_id": checkpoint_id,
-                    "mode": "file_backup",
-                    "document": str(reopened.Name),
-                    "restored_from": backup_path,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-
-        doc = self.conn.active_document
-        if str(doc.Name) != entry["document"]:
+        target_doc = self._find_document_by_path(source_path)
+        if target_doc is None:
             raise RuntimeError(
-                f"Active document '{doc.Name}' does not match checkpoint '{checkpoint_id}' "
-                f"(saved for '{entry['document']}'). Switch to '{entry['document']}' first."
+                f"The checkpoint target '{source_path}' is not open in CATIA. "
+                "Open the original CATPart before restoring it."
             )
 
-        part = self.conn.get_active_part()
-        saved_bodies: dict[str, list[str]] = entry["bodies"]
-        saved_params: dict[str, Any] = entry["parameters"]
+        saved = getattr(target_doc, "Saved", None)
+        if saved is not True and not discard_unsaved:
+            raise RuntimeError(
+                f"Refusing to restore '{source_path}' because it has unsaved changes. "
+                "Pass discard_unsaved=true explicitly to lose them."
+            )
 
-        # Delete features added after the checkpoint in reverse order so child features go first.
-        deleted_features: list[str] = []
-        warnings: list[str] = []
-        sel = self.conn.hso
-        bodies = part.Bodies
-        for i in range(1, bodies.Count + 1):
-            body = bodies.Item(i)
-            body_name = str(body.Name)
-            known_names = set(saved_bodies.get(body_name, []))
-            shapes = body.Shapes
-            to_delete: list[tuple[str, Any]] = []
-            for j in range(shapes.Count, 0, -1):
-                shape = shapes.Item(j)
-                sname = str(shape.Name)
-                if sname not in known_names:
-                    to_delete.append((sname, shape))
-            for sname, shape in to_delete:
-                try:
-                    sel.Clear()
-                    sel.Add(shape)
-                    sel.Delete()
-                    deleted_features.append(sname)
-                except Exception as exc:
-                    warnings.append(f"Could not delete feature '{sname}': {exc}")
-                finally:
-                    try:
-                        sel.Clear()
-                    except Exception:
-                        pass
-
-        # Restore parameters whose values changed since the checkpoint.
-        restored_params: list[str] = []
+        target_doc.Close()
+        restore_temp = Path(f"{source_path}.restore.tmp")
         try:
-            params = part.Parameters
-            for pname, saved_val in saved_params.items():
-                try:
-                    param = params.Item(pname)
-                    if param.Value != saved_val:
-                        param.Value = saved_val
-                        restored_params.append(pname)
-                except Exception as exc:
-                    warnings.append(f"Could not restore parameter '{pname}': {exc}")
-        except Exception as exc:
-            warnings.append(f"Parameter restore skipped: {exc}")
-
-        part.Update()
+            shutil.copy2(backup_path, restore_temp)
+            os.replace(restore_temp, source_path)
+        finally:
+            try:
+                restore_temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        reopened = self.conn.documents.Open(source_path)
         self.conn.refresh_display()
-
-        payload: dict[str, Any] = {
-            "checkpoint_id": checkpoint_id,
-            "mode": "tree_snapshot",
-            "document": str(doc.Name),
-            "deleted_features": deleted_features,
-            "restored_parameters": restored_params,
-        }
-        if warnings:
-            payload["warnings"] = warnings
-        return json.dumps(payload, indent=2, ensure_ascii=False)
+        return json.dumps(
+            {
+                "checkpoint_id": checkpoint_id,
+                "mode": "file_backup",
+                "document": str(reopened.Name),
+                "source_path": source_path,
+                "restored_from": backup_path,
+                "discarded_unsaved": bool(saved is not True),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )

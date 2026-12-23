@@ -220,7 +220,10 @@ class CATIAMCPServer:
                 self._executor, self.connection.disconnect
             )
         finally:
-            self._executor.shutdown(wait=True)
+            try:
+                self.document_tools.cleanup()
+            finally:
+                self._executor.shutdown(wait=True)
 
     async def run(self) -> None:
         logger.info(
