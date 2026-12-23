@@ -12,6 +12,10 @@ All notable changes to this project are documented here.
   automation help.
 
 ### Fixed
+- **`catia_hole` ignored `depth`** (#43): on V5 R34 every hole was 10 mm deep
+  while the tool reported the requested value. The depth is now set on
+  `BottomLimit.Dimension` after creation. Live-verified on V5 R34 SP3 with
+  15 and 40 mm holes. Contributed by @Fl0x23 in #44.
 - **`catia_new_part` ignored its `name`**: CATIA V5 rejects `Part.Name`, so
   every new part kept its default name. The name is now applied through the
   root product's `PartNumber`, which also names the document. If an open part
