@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### MCP tool annotations
+
+The server exposes read-only and destructive hints through MCP `ToolAnnotations`. Drawing dimension listing remains a normal tool because it refreshes the view. Save, export, screenshot, parameter writes and batch parameter writes are marked destructive so clients can apply the correct confirmation policy.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|

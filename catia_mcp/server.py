@@ -14,7 +14,7 @@ from typing import Any
 from jsonschema import ValidationError, validate
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolResult, TextContent, Tool
+from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
 
 from catia_mcp.connection import CATIAConnection
 from catia_mcp.results import operation_result
@@ -100,6 +100,32 @@ READ_ONLY_TOOLS = frozenset(
     }
 )
 
+# Tools that permanently remove entities or close active documents.
+DESTRUCTIVE_TOOLS = frozenset(
+    {
+        "catia_close_document",
+        "catia_delete_feature",
+        "catia_delete_relation",
+        "catia_save_document",
+        "catia_export",
+        "catia_screenshot",
+        "catia_set_parameter",
+        "catia_set_parameters_batch",
+    }
+)
+
+# Mutating tools that are safe to re-run with identical arguments.
+IDEMPOTENT_WRITE_TOOLS = frozenset(
+    {
+        "catia_set_parameter",
+        "catia_set_parameters_batch",
+        "catia_update_part",
+        "catia_set_active_body",
+        "catia_set_view",
+        "catia_fit_all",
+    }
+)
+
 
 class CATIAMCPServer:
     def __init__(self, read_only: bool = False) -> None:
@@ -148,7 +174,10 @@ class CATIAMCPServer:
         @self.server.list_tools()
         async def handle_list_tools() -> list[Tool]:
             return [
-                Tool(**definition)
+                Tool(
+                    **definition,
+                    annotations=self._tool_annotations(definition["name"]),
+                )
                 for module in self._tool_modules
                 for definition in module.get_tool_definitions()
                 if definition["name"] in self._tool_router
@@ -157,6 +186,16 @@ class CATIAMCPServer:
         @self.server.call_tool(validate_input=False)
         async def handle_call_tool(name: str, arguments: dict[str, Any] | None) -> CallToolResult:
             return await self.call_tool(name, arguments or {})
+
+    @staticmethod
+    def _tool_annotations(name: str) -> ToolAnnotations:
+        is_read_only = name in READ_ONLY_TOOLS
+        return ToolAnnotations(
+            readOnlyHint=is_read_only,
+            destructiveHint=name in DESTRUCTIVE_TOOLS,
+            idempotentHint=is_read_only or name in IDEMPOTENT_WRITE_TOOLS,
+            openWorldHint=False,
+        )
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
         future = asyncio.get_running_loop().run_in_executor(
