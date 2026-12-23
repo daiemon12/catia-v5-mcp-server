@@ -11,6 +11,7 @@ class FakeHole:
     def __init__(self, reject_reverse=False):
         self.Name = "Hole.1"
         self.Diameter = SimpleNamespace(Value=0)
+        self.BottomLimit = SimpleNamespace(Dimension=SimpleNamespace(Value=10))
         self.BottomType = None
         self.reverse_calls = 0
         self._reject = reject_reverse
@@ -66,3 +67,9 @@ def test_rejected_reverse_is_a_clear_error():
     hole = FakeHole(reject_reverse=True)
     with pytest.raises(RuntimeError, match="rejected reversing"):
         make_tools(hole)._hole({"diameter": 8, "depth": 20, "reverse": True})
+
+
+def test_hole_uses_requested_depth():
+    hole = FakeHole()
+    make_tools(hole)._hole({"diameter": 10, "depth": 40})
+    assert hole.BottomLimit.Dimension.Value == 40
