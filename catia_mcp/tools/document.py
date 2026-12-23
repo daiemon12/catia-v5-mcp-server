@@ -6,6 +6,7 @@ Create, open, save, close, and list documents (Part, Product, Drawing).
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
@@ -86,7 +87,10 @@ class DocumentTools:
             },
             {
                 "name": "catia_save_document",
-                "description": "Save the active CATIA document. Optionally save to a new path (Save As).",
+                "description": (
+                    "Save the active CATIA document. Optionally save to a new path (Save As). "
+                    "Existing target files require overwrite=true."
+                ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -94,18 +98,31 @@ class DocumentTools:
                             "type": "string",
                             "description": "Optional new file path for Save As",
                         },
+                        "overwrite": {
+                            "type": "boolean",
+                            "description": "Allow replacing an existing Save As target (default: false).",
+                            "default": False,
+                        },
                     },
                 },
             },
             {
                 "name": "catia_close_document",
-                "description": "Close the active CATIA document.",
+                "description": (
+                    "Close the active CATIA document. Unsaved changes are refused unless "
+                    "save=true or discard=true is explicit."
+                ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "save": {
                             "type": "boolean",
                             "description": "Whether to save before closing (default: false)",
+                            "default": False,
+                        },
+                        "discard": {
+                            "type": "boolean",
+                            "description": "Explicitly discard unsaved changes when save=false (default: false).",
                             "default": False,
                         },
                     },
@@ -145,9 +162,15 @@ class DocumentTools:
             case "catia_open_document":
                 return self._open_document(arguments["file_path"])
             case "catia_save_document":
-                return self._save_document(arguments.get("file_path"))
+                return self._save_document(
+                    arguments.get("file_path"),
+                    overwrite=bool(arguments.get("overwrite", False)),
+                )
             case "catia_close_document":
-                return self._close_document(arguments.get("save", False))
+                return self._close_document(
+                    save=bool(arguments.get("save", False)),
+                    discard=bool(arguments.get("discard", False)),
+                )
             case "catia_list_documents":
                 return self._list_documents()
             case "catia_get_active_document_info":
@@ -195,22 +218,44 @@ class DocumentTools:
         doc = docs.Open(file_path)
         return f"Opened document: '{doc.Name}' from {file_path}"
 
-    def _save_document(self, file_path: str | None = None) -> str:
+    def _save_document(self, file_path: str | None = None, *, overwrite: bool = False) -> str:
         doc = self.conn.active_document
         if file_path:
-            doc.SaveAs(file_path)
-            return f"Document saved as: {file_path}"
+            target = os.path.abspath(file_path)
+            if os.path.exists(target) and not overwrite:
+                raise FileExistsError(
+                    f"Refusing to replace existing file '{target}'. "
+                    "Pass overwrite=true to confirm replacement."
+                )
+            parent = os.path.dirname(target)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            doc.SaveAs(target)
+            return f"Document saved as: {target}"
         else:
             doc.Save()
             return f"Document '{doc.Name}' saved"
 
-    def _close_document(self, save: bool = False) -> str:
+    def _close_document(self, *, save: bool = False, discard: bool = False) -> str:
         doc = self.conn.active_document
         name = doc.Name
         if save:
             doc.Save()
+        elif not discard:
+            saved = getattr(doc, "Saved", None)
+            if saved is not True:
+                if saved is False:
+                    raise RuntimeError(
+                        f"Refusing to close '{name}' because it has unsaved changes. "
+                        "Pass save=true or discard=true explicitly."
+                    )
+                raise RuntimeError(
+                    f"Refusing to close '{name}' because CATIA did not expose its saved state. "
+                    "Pass save=true or discard=true explicitly."
+                )
         doc.Close()
-        return f"Document '{name}' closed" + (" (saved)" if save else "")
+        suffix = " (saved)" if save else (" (discarded unsaved changes)" if discard else "")
+        return f"Document '{name}' closed{suffix}"
 
     def _list_documents(self) -> str:
         self.conn.ensure_connected()

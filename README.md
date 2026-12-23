@@ -334,6 +334,11 @@ CATIA V5 Application
 
 ## Tool Reference
 
+### File safety
+
+File-producing tools refuse to replace an existing path unless `overwrite=true`. Closing a document with unsaved changes is refused unless the caller explicitly requests `save=true` or `discard=true`.
+
+
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|
@@ -342,8 +347,8 @@ CATIA V5 Application
 | `catia_new_part` | Create a new Part document |
 | `catia_new_product` | Create a new Product (assembly) |
 | `catia_open_document` | Open an existing document |
-| `catia_save_document` | Save / Save As |
-| `catia_close_document` | Close active document |
+| `catia_save_document` | Save / Save As, existing targets require `overwrite=true` |
+| `catia_close_document` | Close active document, unsaved changes require `save=true` or `discard=true` |
 | `catia_list_documents` | List all open documents |
 | `catia_get_active_document_info` | Get detailed info about active document |
 

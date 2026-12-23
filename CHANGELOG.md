@@ -5,6 +5,11 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- File-producing tools now refuse silent replacement of existing targets unless
+  `overwrite=true` is explicit. Closing a document with unsaved changes likewise
+  requires `save=true` or `discard=true`, so suppressing CATIA file alerts cannot
+  turn a modal-dialog workaround into data loss.
+
 - **Moving a component wrote a zero rotation matrix** (found on V5-6R2020
   during the v0.3.0 validation, #22): `Position.GetComponents` fills an
   in/out array that late-bound pywin32 leaves untouched, so
