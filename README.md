@@ -14,14 +14,14 @@ The first open-source MCP server for CATIA V5. Drive parametric CAD modeling, me
 
 ## What it does
 
-This MCP server exposes **111 tools** that let an AI agent:
+This MCP server exposes **112 tools** that let an AI agent:
 
 - **Create and manage documents** — new Part, Product (assembly), open, save, close
 - **2D Sketching** — lines, rectangles, circles, arcs, splines, points, constraints
 - **Part Design** — Pad, Pocket, Shaft, Groove, Fillet, Chamfer, Hole, Shell, Draft, Thickness, Split Solid, Patterns (rectangular/circular/user), Mirror, Body management, Boolean operations (Add, Remove, Intersect, Assemble, Union Trim)
 - **Generative Shape Design (GSD)** — 3D wireframe (points, lines, planes, splines, circles), Multi-sections Surface (loft), Sweep, Extrude, Revolve, Fill, Blend, Offset, Join, Split, Trim, Symmetry, ThickSurface/CloseSurface to solids
 - **Assembly** — add components, Fix/Coincidence/Offset/Angle constraints, move/rotate
-- **Measurement** — distance, inertia, bounding box, parameters
+- **Measurement** — distance, inertia, bounding box, element info, parameters
 - **Knowledgeware** — user parameters, formulas, design tables, relations
 - **Kinematics** — DMU revolute and prismatic joints, mechanism inspection and driving (needs the DMU Kinematics license)
 - **Export** — STEP, IGES, STL, 3DXML, VRML, screenshots
@@ -47,7 +47,8 @@ This MCP server exposes **111 tools** that let an AI agent:
   array-returning measures go through the SystemService.Evaluate detour
   (proven there for GetPlane; GetCOG and GetPoint use the same route and
   the same mm coordinate convention). The inertia matrix (Inertia object)
-  and the vertex-sweep bounding box await live confirmation.
+  and the bounding box (vertices plus circular edges) are confirmed on SP0
+  against hand-computed values.
 - **V5R21 (2011)**: connection, diagnostics, parameters, views, screenshots
   and saving confirmed through the server, with no cache issue (issue #18).
   On this release, sketch point coordinates cannot be read through late
@@ -61,7 +62,8 @@ This MCP server exposes **111 tools** that let an AI agent:
   since most tools resolve "the active document" at call time.
 
 `catia_measure_distance` accepts tree names (`Pad.1`, `Sketch.2`) and indexed
-topology (`Face.N` / `Edge.N` from `catia_list_faces` / `catia_list_edges`).
+topology of the active body (`Face.N` / `Edge.N` from `catia_list_faces` /
+`catia_list_edges`, and `Vertex.N`).
 The topology path follows a V5R20 field diagnosis (selection Reference
 property instead of `CreateReferenceFromObject`, which rejects HSO topology)
 and awaits live confirmation on real CATIA; reports welcome.
@@ -434,12 +436,13 @@ CATIA V5 Application
 | `catia_list_components` | List assembly components |
 | `catia_list_constraints` | List assembly constraints |
 
-### Measurement Tools (6)
+### Measurement Tools (7)
 | Tool | Description |
 |------|-------------|
 | `catia_measure_distance` | Measure distance between elements |
 | `catia_get_inertia` | Volume, area, mass, center of gravity |
-| `catia_get_bounding_box` | Bounding box from a vertex sweep of the final shape |
+| `catia_get_bounding_box` | Bounding box from the vertices and circular edges of the active body, with an `exact` flag |
+| `catia_get_element_info` | Area, length, centre, direction or radius of one `Face.N` / `Edge.N` / `Vertex.N` (read-only) |
 | `catia_get_parameters` | List all parameters |
 | `catia_set_parameter` | Modify a parameter value |
 | `catia_update_part` | Force rebuild |

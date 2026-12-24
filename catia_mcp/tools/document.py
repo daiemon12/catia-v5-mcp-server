@@ -6,9 +6,11 @@ Create, open, save, close, and list documents (Part, Product, Drawing).
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
+from catia_mcp.results import operation_result
 
 
 class DocumentTools:
@@ -78,7 +80,11 @@ class DocumentTools:
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "Full path to the CATIA document to open",
+                            "description": (
+                                "Full path to the CATIA document to open. A relative "
+                                "path is resolved against the server's working "
+                                "directory, not CATIA's."
+                            ),
                         },
                     },
                     "required": ["file_path"],
@@ -132,7 +138,7 @@ class DocumentTools:
             },
         ]
 
-    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str | dict[str, Any]:
         match tool_name:
             case "catia_connect":
                 return self.conn.connect()
@@ -192,7 +198,21 @@ class DocumentTools:
         self.conn.refresh_display()
         return f"Created new Product (assembly) document: '{product_name}'{rename_note}"
 
-    def _open_document(self, file_path: str) -> str:
+    def _open_document(self, file_path: str) -> str | dict[str, Any]:
+        # A relative path is resolved here, against the server's working
+        # directory, so that the file checked is the file CATIA opens.
+        file_path = os.path.abspath(file_path)
+        if not os.path.isfile(file_path):
+            # Checked here: Documents.Open on a missing file stalled the STA
+            # worker past the 120 s client timeout on V5R20.
+            return operation_result(
+                tool="catia_open_document",
+                ok=False,
+                code="INVALID_ARGUMENT",
+                message=f"No such file: '{file_path}'",
+                data={"failure_stage": "validate"},
+                modified=False,
+            )
         self.conn.ensure_connected()
         docs = self.conn.documents
         doc = docs.Open(file_path)
