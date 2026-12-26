@@ -12,6 +12,16 @@ All notable changes to this project are documented here.
   automation help.
 
 ### Fixed
+- **Measuring a body without a solid locked it for the session** (found on
+  V5R19 SP2): `SPAWorkbench.GetMeasurable` on such a body (empty, sketches
+  or surfaces only, or only deactivated or failed features) made later
+  volume, area and CoG measurements of it fail, even after features were
+  added. `catia_get_inertia`, the pocket and pattern volume checks,
+  `catia_measure_distance` and `catia_diagnose` now check for a solid through
+  `SPAWorkbench.Inertias` first; a body without one measures volume 0.
+  If the check itself cannot run, the volume is reported as unavailable
+  instead of 0. Live-verified on V5R19 SP2 and V5 R34 SP3. Contributed by
+  @Fl0x23 in #28.
 - **`catia_hole` ignored `depth`** (#43): on V5 R34 every hole was 10 mm deep
   while the tool reported the requested value. The depth is now set on
   `BottomLimit.Dimension` after creation. Live-verified on V5 R34 SP3 with
@@ -80,6 +90,19 @@ All notable changes to this project are documented here.
   `OpenEdition()` returning `None` is retried once.
 
 ### Changed
+- **Material-removing tools check their effect** (#29): `catia_pocket`,
+  `catia_hole`, `catia_groove` and `catia_split_solid` measure the body
+  volume before and after and return a structured result with
+  `volume_before_mm3`, `volume_after_mm3` and `volume_delta_mm3`.
+  `FEATURE_NO_EFFECT` (volume unchanged) and `WRONG_GEOMETRY_EFFECT`
+  (material added, or a split that keeps no material) are errors
+  (`isError`). The tool never deletes: the feature stays in the tree with
+  `effects.modified=true`, so the agent can fix it or remove it with
+  `catia_delete_feature`. An unmeasurable volume stays a success with an
+  "unverified" warning. `catia_hole` without `reverse` now reverses once
+  when it removes nothing, like `catia_pocket` without `direction`. The
+  pocket, hole and groove measure the body their sketch belongs to.
+  Contributed by @Fl0x23.
 - CATIA calls and connection cleanup run serially on one STA worker. Ordinary
   errors and client cancellations do not lock the server; queued calls run after
   the current operation completes. Cancellation does not cancel a COM call.
