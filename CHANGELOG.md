@@ -5,6 +5,13 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Added
+- Opt-in live test suite on a real CATIA V5 (#45). `pytest -m live` runs
+  the tests in `tests/live/` through the same `call_tool` path as the server,
+  each in a fresh part that is closed without saving; `pytest -m all` runs
+  the offline and live tests together. The default run and CI deselect them.
+  The report header shows the CATIA release and service pack. The first
+  tests check pad and hole by measured volume, which catches #43. Live-verified
+  on V5R19 SP2.
 - `catia_hole` takes `reverse` (default `false`) to drill in the opposite
   direction through `Hole.Reverse()`. If CATIA rejects the reversal, the tool
   reports an error instead of leaving a hole that drills the wrong way.

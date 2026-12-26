@@ -29,6 +29,12 @@ PRs may be written in English or Chinese (欢迎使用中文).
    ```
    It validates imports, tool schemas, name uniqueness and routing without
    needing CATIA. CI runs the same suite on Windows.
+   With CATIA V5 running, also run the live tests in `tests/live/`:
+   ```bash
+   python -m pytest -m live
+   ```
+   They build their own geometry in a fresh part, close it without saving
+   and print your CATIA release in the header. Paste the summary into the PR.
 4. **No project-specific files.** Personal smoke scripts, part-specific
    generators or experiment files belong in your fork, not in the shared
    codebase.
