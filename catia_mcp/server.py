@@ -85,6 +85,7 @@ READ_ONLY_TOOLS = frozenset(
         "catia_get_parameters",
         "catia_get_inertia",
         "catia_get_bounding_box",
+        "catia_get_element_info",
         "catia_measure_distance",
         "catia_list_features",
         "catia_list_bodies",

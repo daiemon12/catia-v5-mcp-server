@@ -10,8 +10,49 @@ All notable changes to this project are documented here.
   reports an error instead of leaving a hole that drills the wrong way.
   `Reverse()` is a documented method of `Hole` in the V5R19 type library and
   automation help.
+- **`catia_get_element_info`** (read-only): area, centre and plane normal of
+  a face, length and line direction or circle centre/radius/normal of an
+  edge, point of a vertex, by `Face.N` / `Edge.N` / `Vertex.N`. Edge
+  lengths are unit-checked against the curve's own points. Live-verified
+  on V5R20 SP0 against hand values (planar 1699.04 mm2, hole wall
+  251.327 mm2, 240-degree R10 arc 41.8879 mm).
 
 ### Fixed
+- **Topology was enumerated on the last feature, not on the solid** (V5R20
+  field test): after a fillet or pocket, `catia_list_faces` /
+  `catia_list_edges`, `Face.N` / `Edge.N` resolution and the bounding box
+  only saw the cells that feature owns (a filleted, pocketed box: 1 face,
+  0 vertices). **`Face.N` and `Edge.N` are now body-level indices**: they
+  count over the active body, so on a part with more than one feature the
+  same number can mean another cell than before. List again instead of
+  reusing stored indices. Only cells of a known solid type are counted, the
+  sketch wires a body search also returns are skipped, and an unknown type
+  is an error instead of a silent index shift. Live-verified on V5R20 SP0:
+  box 6/12/8, box with four R2 vertical fillets 10 faces / 24 edges / 16
+  vertices.
+- **`catia_get_bounding_box` missed curved extents**: the vertex sweep is
+  completed with the exact axis extremes of circular edges (centre,
+  normal and points read through Measurable, nothing created in the
+  model). A boss crossing a box face now reports x = 65 instead of a
+  0 x 17.3 x 10 box. Other curves are sampled and the result carries an
+  `exact` flag. The sweep reads up to 200 vertices and 400 edges and says
+  so when a body has more.
+- **`catia_get_inertia` reported the inertia matrix as all zeros**: terms of
+  a hand-sized part (~1e-6 kg.m2) were rounded to 4 decimals. Values now
+  keep 6 significant digits, are also given in kg.mm2 (50 x 30 x 10 mm box
+  at 1000 kg/m3: 1.25 / 3.25 / 4.25 kg.mm2, matching m(b2+c2)/12), and are
+  rescaled when a density is passed. The SPAWorkbench Inertia measure
+  object the call appends is removed again; if CATIA refuses that, the
+  values are kept and the result says so.
+- **`catia_measure_distance` failed on sketches and bodies** (`The method
+  GetMinimumDistance failed` on V5R20): when SPA rejects a whole object,
+  the distance is the minimum over its topology cells (faces, else
+  edges, else vertices), up to 500 pairs, and the result says so and
+  reports how many pairs could not be measured. `Vertex.N` is accepted.
+- **`catia_open_document` on a missing file** returns `INVALID_ARGUMENT`
+  before `Documents.Open` is called, which on V5R20 stalled the COM worker
+  past the client timeout. A relative path is resolved against the server's working
+  directory, not CATIA's.
 - **`catia_hole` ignored `depth`** (#43): on V5 R34 every hole was 10 mm deep
   while the tool reported the requested value. The depth is now set on
   `BottomLimit.Dimension` after creation. Live-verified on V5 R34 SP3 with
