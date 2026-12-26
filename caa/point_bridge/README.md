@@ -23,7 +23,8 @@ record identifies commit `214c4d90b2b3dad91317090aede42e9f8a09aa3d` with dirty
 changes, not a reproducible clean commit or this contribution branch. No rights
 to vendor software or other private CAA business code are conveyed.
 
-See [adapter instructions and draft limitations](../../docs/caa-point.md).
-The historical B30 checks reused the original DLLs. The current source uses
-wide Windows file paths, a shared job directory and structural JSON parsing.
-The exact-branch B30 build and live checks are pending.
+The [B30 build for `9e4c5c23`](validation/b30-build-9e4c5c23.md) produced
+both DLLs from a clean checkout. The [live B30 SP0 run in #22](https://github.com/daiemon12/catia-v5-mcp-server/issues/22#issuecomment-7899414847)
+verified CATIA startup, preview, invalid input rejection, confirmed Point
+creation and coordinate read-back. See the [adapter validation status](../../docs/caa-point.md#validation-status)
+for the scope of the checks and the untested cases.

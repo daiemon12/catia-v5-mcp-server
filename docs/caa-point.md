@@ -156,7 +156,7 @@ overwrite the user's environment or settings, or commit local licensing files.
 If the normal environment cannot be identified, ask for its launch entry point.
 A window caption alone does not establish the active licence configuration.
 
-## Draft status against the maintainer contract
+## Validation status
 
 | Contract | Current state |
 | --- | --- |
@@ -165,22 +165,31 @@ A window caption alone does not establish the active licence configuration.
 | Native Point algorithm | Contributor-reported historical B30 build/23 gates; source hashes retained, not automated acceptance of this branch |
 | Earlier MCP/connection and launch checks | Seven historical live integration checks reused the earlier DLLs and verified the user's CATSettings and loaded module paths |
 | Revised configure, build and sync | [B30 build log for `9e4c5c23`](../caa/point_bridge/validation/b30-build-9e4c5c23.md). Both DLLs built and the staged runtime hashes were verified. |
-| Revised CATIA startup and live Point calls | Pending live B30 validation. |
-| Native Unicode paths, structural JSON parsing, shared bridge root | Implemented in the source revision; live B30 validation pending |
+| Revised CATIA startup and live Point calls | [Live B30 SP0 results for `9e4c5c23` in #22](https://github.com/daiemon12/catia-v5-mcp-server/issues/22#issuecomment-7899414847). Startup, preview, invalid input rejection, confirmed creation and coordinate read-back passed. |
+| Native Unicode paths, structural JSON parsing, shared bridge root | The live run exercised the shared bridge root and JSON request/response handling with ASCII paths and ordinary names. See the untested cases below. |
 | Object-handle identity / model generation | Not implemented; explicit PID/path/unique name and native plan fingerprint are used |
 | Journal / automatic rollback / modal-dialog guard | Not implemented; manual inspection/recovery boundary is explicit |
-| Other COM tools' full production result contract | Outside this Point draft |
+| Other COM tools' full production result contract | Outside the scope of the Point adapter |
 
-This experimental integration is available for early review. Historical native
-and package-MCP results are summarized in `native-evidence.json`. The revised
-build record above covers compilation, linking and runtime synchronization.
+The live run used the DLLs from the recorded B30 build after verifying both
+hashes. Preview and the rejected request left the model unchanged. Confirmation
+created one point in the public Geometrical Set `Section4`. Native and independent
+COM read-back both returned (12.5, -7.25, 33.0) mm for `ProbePoint`.
+
+With the standard CATIA environment and no CAA runtime configured, the server
+started and the Point tool returned `CAA_BRIDGE_UNAVAILABLE`. Subsequent COM
+calls still worked. This check covers isolation of the optional adapter.
 
 Limits: B30, one CNEXT, 128 root bodies, 256 direct members, +/-1,000,000 mm.
 Name/type state fingerprints cannot detect same-name/same-type member replacement.
-Live B30 validation should cover an ordinary public Geometrical Set, rejection of
-private and ordered sets, a Unicode bridge directory, and names matching JSON keys.
-The exact B30 return contract for `CATIGSMTool::IsPrivate` and native Update
-fault injection still need verification.
+
+**Not tested in the live B30 SP0 run**
+
+- Rejection of private and ordered Geometrical Sets. The exact B30 return
+  contract of `CATIGSMTool::IsPrivate` remains unverified.
+- A bridge directory containing non-ASCII characters.
+- Object names identical to JSON keys.
+- Failure of the native Update operation.
 
 ```powershell
 python -m pytest tests test_server.py -q
