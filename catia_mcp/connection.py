@@ -166,11 +166,13 @@ class CATIAConnection:
 
     @contextmanager
     def suppress_alerts(self) -> Iterator[None]:
-        """Temporarily disable CATIA file/modal alerts during a COM tool call.
+        """Temporarily disable CATIA file alerts during a COM tool call.
 
-        Modal overwrite/save/close dialogs block the single-threaded STA COM
-        worker indefinitely until the caller times out. Restores the prior
-        DisplayFileAlerts flag on exit (including on exceptions).
+        File overwrite, save, and close confirmation dialogs block the
+        single-threaded STA COM worker indefinitely until the caller times out.
+        Restores the prior DisplayFileAlerts flag on exit (including on
+        exceptions). Does not suppress non-file dialogs such as update or
+        license prompts.
         """
         app = self.app
         if app is None:

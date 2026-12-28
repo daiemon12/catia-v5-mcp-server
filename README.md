@@ -334,11 +334,6 @@ CATIA V5 Application
 
 ## Tool Reference
 
-### File safety
-
-File-producing tools refuse to replace an existing path unless `overwrite=true`. Closing a document with unsaved changes is refused unless the caller explicitly requests `save=true` or `discard=true`.
-
-
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|
@@ -452,7 +447,7 @@ File-producing tools refuse to replace an existing path unless `overwrite=true`.
 ### Export Tools (4)
 | Tool | Description |
 |------|-------------|
-| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML |
+| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML, existing targets require `overwrite=true` |
 | `catia_screenshot` | Capture 3D view to image |
 | `catia_set_view` | Set view orientation |
 | `catia_fit_all` | Fit all in view |
