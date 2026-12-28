@@ -24,8 +24,13 @@ class DocumentTools:
         self.conn = connection
         self._checkpoints: dict[str, dict[str, Any]] = {}
         self._checkpoint_seq: int = 0
-        self._checkpoint_dir = Path(tempfile.mkdtemp(prefix="catia_mcp_checkpoints_"))
+        self._checkpoint_dir: Path | None = None
         self._owned_checkpoint_paths: set[Path] = set()
+
+    def _ensure_checkpoint_dir(self) -> Path:
+        if self._checkpoint_dir is None:
+            self._checkpoint_dir = Path(tempfile.mkdtemp(prefix="catia_mcp_checkpoints_"))
+        return self._checkpoint_dir
 
     def cleanup(self) -> None:
         """Remove session-owned checkpoint files when the server shuts down."""
@@ -35,10 +40,11 @@ class DocumentTools:
             except OSError:
                 pass
         self._owned_checkpoint_paths.clear()
-        try:
-            self._checkpoint_dir.rmdir()
-        except OSError:
-            pass
+        if self._checkpoint_dir is not None:
+            try:
+                self._checkpoint_dir.rmdir()
+            except OSError:
+                pass
 
     def get_tool_definitions(self) -> list[dict[str, Any]]:
         return [
@@ -158,7 +164,8 @@ class DocumentTools:
                 "description": (
                     "Save a file-backed rollback checkpoint for a saved CATPart before risky "
                     "modeling or parametric exploration. The source document remains open and "
-                    "unchanged because the checkpoint is made by copying its file."
+                    "unchanged because the checkpoint is made by copying its file. Automatic "
+                    "checkpoints stored in the temporary directory are deleted when the server stops."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -394,7 +401,7 @@ class DocumentTools:
         info["type"] = "Unknown"
         return json.dumps(info, indent=2, ensure_ascii=False)
     @staticmethod
-    def _normalized_document_path(doc: Any) -> str:
+    def _document_path(doc: Any) -> str:
         try:
             raw_path = str(doc.FullName)
         except Exception as exc:
@@ -405,7 +412,11 @@ class DocumentTools:
             raise RuntimeError(
                 "Checkpointing requires a CATPart that has already been saved to disk."
             )
-        return os.path.normcase(os.path.abspath(raw_path))
+        return os.path.abspath(raw_path)
+
+    @staticmethod
+    def _path_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
 
     @staticmethod
     def _require_saved_part(doc: Any) -> str:
@@ -420,21 +431,21 @@ class DocumentTools:
                 f"Document '{getattr(doc, 'Name', '<unknown>')}' has unsaved changes. "
                 "Save it before creating a checkpoint."
             )
-        path = DocumentTools._normalized_document_path(doc)
+        path = DocumentTools._document_path(doc)
         if not os.path.isfile(path):
             raise RuntimeError(f"Checkpoint source file does not exist: '{path}'")
         return path
 
     def _find_document_by_path(self, path: str) -> Any | None:
-        target = os.path.normcase(os.path.abspath(path))
+        target = self._path_key(path)
         docs = self.conn.documents
         for index in range(1, int(docs.Count) + 1):
             candidate = docs.Item(index)
             try:
-                candidate_path = self._normalized_document_path(candidate)
+                candidate_path = self._document_path(candidate)
             except RuntimeError:
                 continue
-            if candidate_path == target:
+            if self._path_key(candidate_path) == target:
                 return candidate
         return None
 
@@ -457,10 +468,11 @@ class DocumentTools:
                 "Pass overwrite=true to replace it."
             )
 
+        owned_backup = backup_path is None
         target = (
             Path(os.path.abspath(backup_path))
             if backup_path
-            else self._checkpoint_dir / f"checkpoint-{self._checkpoint_seq}.CATPart"
+            else self._ensure_checkpoint_dir() / f"checkpoint-{self._checkpoint_seq}.CATPart"
         )
         if target.exists() and not overwrite:
             raise FileExistsError(
@@ -478,7 +490,6 @@ class DocumentTools:
             except OSError:
                 pass
 
-        owned_backup = target.parent == self._checkpoint_dir
         if owned_backup:
             self._owned_checkpoint_paths.add(target)
         entry: dict[str, Any] = {
@@ -554,10 +565,36 @@ class DocumentTools:
             )
 
         target_doc.Close()
+        if self._find_document_by_path(source_path) is not None:
+            raise RuntimeError(
+                f"Document '{source_path}' remained loaded in CATIA after Close() "
+                "(for example, referenced by an open assembly). "
+                "Restore was aborted before modifying the file on disk."
+            )
+
+        self._checkpoint_seq += 1
+        pre_restore_backup = (
+            self._ensure_checkpoint_dir()
+            / f"pre-restore-{self._checkpoint_seq}-{Path(source_path).name}"
+        )
         restore_temp = Path(f"{source_path}.restore.tmp")
         try:
+            if os.path.isfile(source_path):
+                shutil.copy2(source_path, pre_restore_backup)
             shutil.copy2(backup_path, restore_temp)
             os.replace(restore_temp, source_path)
+        except Exception as exc:
+            reopen_note = ""
+            try:
+                self.conn.documents.Open(source_path)
+                self.conn.refresh_display()
+                reopen_note = " Original document was reopened."
+            except Exception as reopen_exc:
+                reopen_note = f" Failed to reopen original document: {reopen_exc}."
+            raise RuntimeError(
+                f"Failed to replace '{source_path}' with checkpoint '{checkpoint_id}': "
+                f"{exc}.{reopen_note}"
+            ) from exc
         finally:
             try:
                 restore_temp.unlink(missing_ok=True)
@@ -572,6 +609,7 @@ class DocumentTools:
                 "document": str(reopened.Name),
                 "source_path": source_path,
                 "restored_from": backup_path,
+                "pre_restore_backup_path": str(pre_restore_backup),
                 "discarded_unsaved": bool(saved is not True),
             },
             indent=2,
