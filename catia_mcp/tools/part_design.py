@@ -1101,7 +1101,8 @@ class PartDesignTools:
         for i in range(1, count + 1):
             item = sel.Item(i)
             selected_type = str(getattr(item, "Type", "Unknown"))
-            if expected_kind not in selected_type.lower():
+            normalized_type = selected_type.strip().lower()
+            if "surface" in normalized_type or not normalized_type.endswith(expected_kind):
                 raise ValueError(
                     f"Selection.{i} is type '{selected_type}', but {kind_label} require "
                     f"a {expected_kind}. Clear the selection or select a compatible element."
@@ -1152,6 +1153,8 @@ class PartDesignTools:
 
         part.UpdateObject(fillet)
         self.conn.refresh_display()
+        if args.get("use_selection"):
+            scope = ", ".join(applied)
         result = f"Fillet created: R{radius} mm on {scope}. Feature: '{fillet.Name}'"
         if args.get("use_selection"):
             result += f" Applied: {', '.join(applied)}."

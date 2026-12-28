@@ -334,12 +334,7 @@ CATIA V5 Application
 
 ## Tool Reference
 
-### Interactive selection
-
-`catia_get_selection` exposes the current viewport selection. Fillet accepts multiple selected edges and reports applied versus skipped edges. Chamfer, draft and thickness require exactly one compatible selected target, while shell validates face selections before mutation.
-
-
-### Document Tools (9)
+### Document Tools (10)
 | Tool | Description |
 |------|-------------|
 | `catia_connect` | Connect to CATIA V5 |
@@ -351,6 +346,7 @@ CATIA V5 Application
 | `catia_close_document` | Close active document |
 | `catia_list_documents` | List all open documents |
 | `catia_get_active_document_info` | Get detailed info about active document |
+| `catia_get_selection` | Inspect elements currently selected in CATIA's viewport (HSO) |
 
 ### Sketcher Tools (11)
 | Tool | Description |
@@ -374,16 +370,16 @@ CATIA V5 Application
 | `catia_pocket` | Pocket (cut extrusion) |
 | `catia_shaft` | Shaft (revolution) |
 | `catia_groove` | Groove (revolution cut) |
-| `catia_fillet` | Fillet (edge rounding) |
-| `catia_chamfer` | Chamfer (edge bevel) |
+| `catia_fillet` | Fillet (edge rounding); supports `use_selection=true` for selected edges |
+| `catia_chamfer` | Chamfer (edge bevel); supports `use_selection=true` for a single selected edge |
 | `catia_hole` | Hole (simple, counterbored, countersunk), optionally reversed |
 | `catia_rect_pattern` | Rectangular pattern |
 | `catia_circ_pattern` | Circular pattern around a chosen axis and center |
 | `catia_user_pattern` | User pattern: copies placed on the points of a sketch |
 | `catia_mirror` | Mirror about a plane |
-| `catia_shell` | Shell (hollow out) |
-| `catia_draft` | Draft angle |
-| `catia_thickness` | Thickness offset |
+| `catia_shell` | Shell (hollow out); supports `use_selection=true` for selected faces |
+| `catia_draft` | Draft angle; supports `use_selection=true` for a single selected face |
+| `catia_thickness` | Thickness offset; supports `use_selection=true` for a single selected face |
 | `catia_split_solid` | Split the active solid body with a plane or surface |
 | `catia_list_features` | List features in body |
 | `catia_delete_feature` | Delete a feature by name |

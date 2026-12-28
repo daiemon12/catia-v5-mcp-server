@@ -155,8 +155,26 @@ def test_selection_type_and_cardinality_are_validated_before_mutation():
             assert "require a edge" in wrong_type.content[0].text
 
             sel._items = [
-                _FakeSelectedElement("Edge", "Edge.1", "PartBody", "edge-1"),
-                _FakeSelectedElement("Edge", "Edge.2", "PartBody", "edge-2"),
+                _FakeSelectedElement("ConstRadEdgeFillet", "EdgeFillet.1", "PartBody", "fillet-1"),
+            ]
+            fillet_feature = await server.call_tool(
+                "catia_chamfer", {"length": 2.0, "use_selection": True}
+            )
+            assert fillet_feature.isError
+            assert "ConstRadEdgeFillet" in fillet_feature.content[0].text
+
+            sel._items = [
+                _FakeSelectedElement("HybridShapeExtrudeSurface", "Extrude.1", "Geometrical Set.1", "surf-1"),
+            ]
+            gsd_surface = await server.call_tool(
+                "catia_shell", {"thickness": 2.0, "use_selection": True}
+            )
+            assert gsd_surface.isError
+            assert "HybridShapeExtrudeSurface" in gsd_surface.content[0].text
+
+            sel._items = [
+                _FakeSelectedElement("TriDimFeatEdge", "Edge.1", "PartBody", "edge-1"),
+                _FakeSelectedElement("TriDimFeatEdge", "Edge.2", "PartBody", "edge-2"),
             ]
             too_many = await server.call_tool(
                 "catia_chamfer", {"length": 2.0, "use_selection": True}
@@ -208,6 +226,9 @@ def test_fillet_reports_rejected_selected_edges():
             )
             assert not result.isError
             text = result.content[0].text
+            first_sentence = text.split(". Feature:", 1)[0]
+            assert "on Edge.good" in first_sentence
+            assert "Edge.bad" not in first_sentence
             assert "Applied: Edge.good" in text
             assert "Skipped: Edge.bad: edge is not filletable" in text
         finally:
