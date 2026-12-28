@@ -540,7 +540,7 @@ class MeasurementTools:
             for name, param, value in resolved:
                 old_value = param.Value
                 param.Value = value
-                changes.append({"name": name, "old": old_value, "new": value})
+                changes.append({"name": name, "old": old_value, "requested": value, "new": value})
 
             if update_after:
                 part.Update()
@@ -554,10 +554,11 @@ class MeasurementTools:
                     restoration_errors.append(f"{change['name']}: {restore_exc}")
 
             restoration_update_error: str | None = None
-            try:
-                part.Update()
-            except Exception as restore_update_exc:
-                restoration_update_error = str(restore_update_exc)
+            if update_after:
+                try:
+                    part.Update()
+                except Exception as restore_update_exc:
+                    restoration_update_error = str(restore_update_exc)
 
             if restoration_errors or restoration_update_error:
                 details = [
@@ -573,13 +574,35 @@ class MeasurementTools:
                 f"Batch parameter update failed and all changed values were restored: {exc}"
             ) from exc
 
+        warnings: list[str] = []
+        for change, (_name, param, requested) in zip(changes, resolved):
+            actual = param.Value
+            change["actual"] = actual
+            change["new"] = actual
+            differs = False
+            try:
+                differs = abs(float(actual) - float(requested)) > 1e-9
+            except (TypeError, ValueError):
+                differs = actual != requested
+            if differs:
+                change["differed_from_request"] = True
+                warnings.append(
+                    f"Parameter '{change['name']}' read back as {actual} after update "
+                    f"(requested {requested}; it may be driven by a formula or constraint)."
+                )
+
         payload: dict[str, Any] = {
             "count": len(changes),
             "part_updated": update_after,
             "updated": changes,
         }
+        if warnings:
+            payload["warnings"] = warnings
         if return_inertia:
-            payload["inertia"] = json.loads(self._get_inertia(density))
+            try:
+                payload["inertia"] = json.loads(self._get_inertia(density))
+            except Exception as inertia_exc:
+                payload["inertia_error"] = str(inertia_exc)
         return json.dumps(payload, indent=2, ensure_ascii=False)
 
     def _update_part(self) -> str:

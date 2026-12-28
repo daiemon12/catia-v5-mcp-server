@@ -209,3 +209,129 @@ def test_batch_parameters_restores_values_when_update_fails():
     asyncio.run(run())
 
 
+def test_batch_parameters_reads_back_recomputed_formula_value():
+    p1 = _FakeParam("Part1\\Pad.1\\FirstLimit\\Length", 20.0)
+    p2 = _FakeParam("Part1\\Formula\\Driven", 10.0)
+    params = _FakeParameters([p1, p2])
+
+    def fake_update() -> None:
+        # Simulate CATIA recomputing a formula-driven parameter during Update().
+        p2.Value = p1.Value * 0.5
+
+    part = SimpleNamespace(Parameters=params, Update=fake_update)
+    doc = SimpleNamespace(Name="Bracket.CATPart", Part=part)
+
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = SimpleNamespace(
+            Caption="CATIA V5",
+            ActiveDocument=doc,
+            ActiveWindow=SimpleNamespace(ActiveViewer=SimpleNamespace(Reframe=lambda: None)),
+        )
+        try:
+            res = await server.call_tool(
+                "catia_set_parameters_batch",
+                {
+                    "updates": {
+                        "Part1\\Pad.1\\FirstLimit\\Length": 40.0,
+                        "Part1\\Formula\\Driven": 99.0,
+                    }
+                },
+            )
+            assert not res.isError
+            payload = json.loads(res.content[0].text)
+            by_name = {item["name"]: item for item in payload["updated"]}
+            assert by_name["Part1\\Formula\\Driven"]["requested"] == 99.0
+            assert by_name["Part1\\Formula\\Driven"]["actual"] == 20.0
+            assert by_name["Part1\\Formula\\Driven"]["differed_from_request"] is True
+            assert payload["warnings"]
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_batch_parameters_returns_changes_when_inertia_fails():
+    p1 = _FakeParam("Part1\\Pad.1\\FirstLimit\\Length", 20.0)
+    params = _FakeParameters([p1])
+    part = SimpleNamespace(Parameters=params, Update=lambda: None)
+    doc = SimpleNamespace(
+        Name="Bracket.CATPart",
+        Part=part,
+        GetWorkbench=lambda _name: (_ for _ in ()).throw(RuntimeError("SPA unavailable")),
+    )
+
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = SimpleNamespace(
+            Caption="CATIA V5",
+            ActiveDocument=doc,
+            ActiveWindow=SimpleNamespace(ActiveViewer=SimpleNamespace(Reframe=lambda: None)),
+        )
+        try:
+            res = await server.call_tool(
+                "catia_set_parameters_batch",
+                {
+                    "updates": {"Part1\\Pad.1\\FirstLimit\\Length": 30.0},
+                    "return_inertia": True,
+                },
+            )
+            assert not res.isError
+            payload = json.loads(res.content[0].text)
+            assert payload["updated"][0]["actual"] == 30.0
+            assert "inertia_error" in payload
+            assert "SPA unavailable" in payload["inertia_error"]
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_batch_parameters_rollback_skips_update_when_update_after_false():
+    class _RejectingParam(_FakeParam):
+        @property
+        def Value(self):
+            return self._value
+
+        @Value.setter
+        def Value(self, value):
+            if value == 123.0:
+                raise ValueError("cannot assign")
+            self._value = value
+
+    p1 = _FakeParam("Part1\\Pad.1\\FirstLimit\\Length", 20.0)
+    p2 = _RejectingParam("Part1\\Formula\\Driven", 4.0)
+    p2._value = 4.0
+    params = _FakeParameters([p1, p2])
+    update_calls = 0
+
+    def fake_update() -> None:
+        nonlocal update_calls
+        update_calls += 1
+
+    part = SimpleNamespace(Parameters=params, Update=fake_update)
+    doc = SimpleNamespace(Name="Bracket.CATPart", Part=part)
+
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = SimpleNamespace(Caption="CATIA V5", ActiveDocument=doc)
+        try:
+            res = await server.call_tool(
+                "catia_set_parameters_batch",
+                {
+                    "updates": {
+                        "Part1\\Pad.1\\FirstLimit\\Length": 99.0,
+                        "Part1\\Formula\\Driven": 123.0,
+                    },
+                    "update_after": False,
+                },
+            )
+            assert res.isError
+            assert p1.Value == 20.0
+            assert update_calls == 0
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+

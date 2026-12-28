@@ -334,11 +334,6 @@ CATIA V5 Application
 
 ## Tool Reference
 
-### Atomic parameter batches
-
-`catia_set_parameters_batch` resolves every parameter before mutation and restores all values if assignment or `part.Update()` fails.
-
-
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|
@@ -439,7 +434,7 @@ CATIA V5 Application
 | `catia_list_components` | List assembly components |
 | `catia_list_constraints` | List assembly constraints |
 
-### Measurement Tools (6)
+### Measurement Tools (7)
 | Tool | Description |
 |------|-------------|
 | `catia_measure_distance` | Measure distance between elements |
