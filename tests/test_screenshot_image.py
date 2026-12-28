@@ -150,3 +150,54 @@ def test_screenshot_rejects_empty_capture(tmp_path):
             await server.close()
 
     asyncio.run(run())
+
+
+def test_screenshot_overwrites_existing_by_default_and_respects_overwrite_false(tmp_path):
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = _FakeApp()
+        out = tmp_path / "shot.jpg"
+        out.write_bytes(b"old-image")
+        try:
+            res_refused = await server.call_tool(
+                "catia_screenshot", {"file_path": str(out), "overwrite": False}
+            )
+            assert res_refused.isError
+            assert out.read_bytes() == b"old-image"
+
+            res_ok = await server.call_tool("catia_screenshot", {"file_path": str(out)})
+            assert not res_ok.isError
+            assert out.read_bytes() == FAKE_JPEG
+        finally:
+            await server.close()
+
+    asyncio.run(run())
+
+
+def test_screenshot_existing_file_does_not_mask_missing_capture(tmp_path):
+    class _NoopViewer(_FakeViewer):
+        def CaptureToFile(self, fmt: int, path: str) -> None:
+            self.captures.append((fmt, path))
+
+    class _NoopApp(_FakeApp):
+        def __init__(self) -> None:
+            self.Caption = "CATIA V5"
+            self.ActiveWindow = _FakeWindow()
+            self.ActiveWindow.ActiveViewer = _NoopViewer()
+
+    async def run():
+        server = CATIAMCPServer()
+        server.connection.app = _NoopApp()
+        out = tmp_path / "existing.jpg"
+        out.write_bytes(b"stale-image")
+        try:
+            res = await server.call_tool(
+                "catia_screenshot", {"file_path": str(out), "inline_image": True}
+            )
+            assert res.isError
+            assert "non-empty screenshot" in res.content[0].text
+            assert out.read_bytes() == b"stale-image"
+        finally:
+            await server.close()
+
+    asyncio.run(run())

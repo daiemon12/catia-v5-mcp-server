@@ -107,8 +107,8 @@ class ExportTools:
                         },
                         "overwrite": {
                             "type": "boolean",
-                            "description": "Allow replacing an existing screenshot path (default: false).",
-                            "default": False,
+                            "description": "Allow replacing an existing screenshot path (default: true).",
+                            "default": True,
                         },
                     },
                 },
@@ -154,7 +154,7 @@ class ExportTools:
                     arguments.get("width", 1920),
                     arguments.get("height", 1080),
                     inline_image=bool(arguments.get("inline_image", False)),
-                    overwrite=bool(arguments.get("overwrite", False)),
+                    overwrite=bool(arguments.get("overwrite", True)),
                 )
             case "catia_set_view":
                 return self._set_view(arguments["view"])
@@ -206,7 +206,7 @@ class ExportTools:
         height: int = 1080,
         *,
         inline_image: bool = False,
-        overwrite: bool = False,
+        overwrite: bool = True,
     ) -> str | CallToolResult:
         self.conn.ensure_connected()
         if not file_path and not inline_image:
@@ -221,7 +221,9 @@ class ExportTools:
             ".tiff": (2, "image/tiff"),
         }
 
-        temp_dir: tempfile.TemporaryDirectory[str] | None = None
+        target_path: str | None = None
+        temp_parent: str | None = None
+        capture_ext = ".jpg"
         if file_path:
             output_dir = os.path.dirname(file_path)
             if output_dir and not os.path.exists(output_dir):
@@ -234,38 +236,51 @@ class ExportTools:
                 )
             fmt_info = capture_formats.get(ext)
             if fmt_info is None:
-                file_path = os.path.splitext(file_path)[0] + ".jpg"
+                target_path = os.path.splitext(file_path)[0] + ".jpg"
                 fmt_info = (5, "image/jpeg")
-            if os.path.exists(file_path) and not overwrite:
+                capture_ext = ".jpg"
+            else:
+                target_path = file_path
+                capture_ext = ext
+            if os.path.exists(target_path) and not overwrite:
                 raise FileExistsError(
-                    f"Refusing to replace existing screenshot '{file_path}'. "
+                    f"Refusing to replace existing screenshot '{target_path}'. "
                     "Pass overwrite=true to confirm replacement."
                 )
             capture_format, mime_type = fmt_info
+            temp_parent = os.path.dirname(os.path.abspath(target_path))
         else:
-            temp_dir = tempfile.TemporaryDirectory(prefix="catia_mcp_shot_")
-            file_path = os.path.join(temp_dir.name, "capture.jpg")
             capture_format, mime_type = 5, "image/jpeg"
 
+        temp_dir = tempfile.TemporaryDirectory(prefix="catia_mcp_shot_", dir=temp_parent)
+        capture_path = os.path.join(temp_dir.name, f"capture{capture_ext}")
         try:
             viewer = self.conn.active_window.ActiveViewer
-            viewer.CaptureToFile(capture_format, file_path)
+            viewer.CaptureToFile(capture_format, capture_path)
 
-            if not os.path.isfile(file_path) or os.path.getsize(file_path) == 0:
+            if not os.path.isfile(capture_path) or os.path.getsize(capture_path) == 0:
+                reported = target_path or capture_path
                 raise RuntimeError(
-                    f"CATIA did not produce a non-empty screenshot at '{file_path}'."
+                    f"CATIA did not produce a non-empty screenshot at '{reported}'."
                 )
 
-            if not inline_image:
-                return f"Screenshot saved to {file_path} ({width}x{height})"
+            raw_bytes: bytes | None = None
+            if inline_image:
+                with open(capture_path, "rb") as fh:
+                    raw_bytes = fh.read()
 
-            with open(file_path, "rb") as fh:
-                raw_bytes = fh.read()
+            if target_path is not None:
+                os.replace(capture_path, target_path)
+
+            if not inline_image:
+                return f"Screenshot saved to {target_path} ({width}x{height})"
+
+            assert raw_bytes is not None
             encoded = base64.b64encode(raw_bytes).decode("ascii")
             summary = (
                 f"Captured 3D viewport ({len(raw_bytes)} bytes, {mime_type})"
-                if temp_dir is not None
-                else f"Screenshot saved to {file_path} ({len(raw_bytes)} bytes, {mime_type})"
+                if target_path is None
+                else f"Screenshot saved to {target_path} ({len(raw_bytes)} bytes, {mime_type})"
             )
             return CallToolResult(
                 content=[
@@ -274,8 +289,7 @@ class ExportTools:
                 ]
             )
         finally:
-            if temp_dir is not None:
-                temp_dir.cleanup()
+            temp_dir.cleanup()
 
     def _set_view(self, view: str) -> str:
         self.conn.ensure_connected()

@@ -334,11 +334,6 @@ CATIA V5 Application
 
 ## Tool Reference
 
-### Screenshot inline output
-
-`catia_screenshot` with `inline_image=true` returns native MCP `ImageContent` and accepts JPEG output only. A missing or empty CATIA capture is reported as an error.
-
-
 ### Document Tools (9)
 | Tool | Description |
 |------|-------------|
@@ -453,7 +448,7 @@ CATIA V5 Application
 | Tool | Description |
 |------|-------------|
 | `catia_export` | Export to STEP/IGES/STL/3DXML/VRML |
-| `catia_screenshot` | Capture 3D view to image |
+| `catia_screenshot` | Capture 3D view to image; optional `inline_image=true` returns JPEG as native MCP `ImageContent` |
 | `catia_set_view` | Set view orientation |
 | `catia_fit_all` | Fit all in view |
 
