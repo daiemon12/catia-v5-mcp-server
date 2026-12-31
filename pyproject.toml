@@ -32,6 +32,14 @@ catia-mcp = "catia_mcp.server:main"
 [tool.setuptools.packages.find]
 include = ["catia_mcp*"]
 
+[tool.pytest.ini_options]
+# Live tests drive a real CATIA V5: `pytest -m live` runs only them,
+# `pytest -m all` runs everything (see tests/conftest.py).
+addopts = "-m 'not live'"
+markers = [
+    "live: needs a running, licensed CATIA V5 (run with: pytest -m live)",
+]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
