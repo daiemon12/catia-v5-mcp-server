@@ -434,7 +434,7 @@ CATIA V5 Application
 | `catia_list_components` | List assembly components |
 | `catia_list_constraints` | List assembly constraints |
 
-### Measurement Tools (6)
+### Measurement Tools (7)
 | Tool | Description |
 |------|-------------|
 | `catia_measure_distance` | Measure distance between elements |
@@ -442,6 +442,7 @@ CATIA V5 Application
 | `catia_get_bounding_box` | Bounding box from a vertex sweep of the final shape |
 | `catia_get_parameters` | List all parameters |
 | `catia_set_parameter` | Modify a parameter value |
+| `catia_set_parameters_batch` | Atomically modify multiple parameters and restore on failure |
 | `catia_update_part` | Force rebuild |
 
 ### Export Tools (4)
