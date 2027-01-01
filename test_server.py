@@ -22,6 +22,7 @@ def test_imports():
     from catia_mcp.tools.knowledge import KnowledgeTools
     from catia_mcp.tools.kinematics import KinematicsTools
     from catia_mcp.tools.assembly import AssemblyTools
+    from catia_mcp.tools.caa import CaaTools
     from catia_mcp.tools.measurement import MeasurementTools
     from catia_mcp.tools.export import ExportTools
     print("  All modules imported successfully")
@@ -40,6 +41,7 @@ def test_tool_definitions():
     from catia_mcp.tools.knowledge import KnowledgeTools
     from catia_mcp.tools.kinematics import KinematicsTools
     from catia_mcp.tools.assembly import AssemblyTools
+    from catia_mcp.tools.caa import CaaTools
     from catia_mcp.tools.measurement import MeasurementTools
     from catia_mcp.tools.export import ExportTools
 
@@ -56,6 +58,7 @@ def test_tool_definitions():
         "Assembly": AssemblyTools(conn),
         "Measurement": MeasurementTools(conn),
         "Export": ExportTools(conn),
+        "CAA": CaaTools(conn),
     }
 
     total_tools = 0
