@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Added
+- `catia_screenshot` takes `inline_image` (JPEG only) to return the view as a
+  native MCP image, with `file_path` optional in that case. The capture goes
+  through a temporary file, so an empty capture is an error and never leaves
+  an outdated image. Live-verified on V5R19 SP2 before that last change.
+  Contributed by @997899594 in #35, tested by @Fl0x23.
+- Every tool exposes MCP `ToolAnnotations` (`readOnlyHint`, `destructiveHint`,
+  `idempotentHint`, `openWorldHint`), so clients can choose when to ask for
+  confirmation. Contributed by @997899594 in #42.
 - `catia_hole` takes `reverse` (default `false`) to drill in the opposite
   direction through `Hole.Reverse()`. If CATIA rejects the reversal, the tool
   reports an error instead of leaving a hole that drills the wrong way.
@@ -90,6 +98,13 @@ All notable changes to this project are documented here.
   `OpenEdition()` returning `None` is retried once.
 
 ### Changed
+- **Existing files are no longer replaced silently**: `catia_save_document`
+  (with a path) and `catia_export` refuse an existing target unless
+  `overwrite=true`, and `catia_close_document` refuses a document with unsaved
+  changes unless `save=true` or `discard=true`. CATIA file dialogs
+  (`DisplayFileAlerts`) are suppressed during each tool call and the setting is
+  restored afterwards, so they no longer block the server. Live-verified on
+  V5R19 SP2. Contributed by @997899594 in #33, tested by @Fl0x23.
 - CATIA calls and connection cleanup run serially on one STA worker. Ordinary
   errors and client cancellations do not lock the server; queued calls run after
   the current operation completes. Cancellation does not cancel a COM call.

@@ -15,7 +15,8 @@ from catia_mcp.server import CATIAMCPServer
 
 def test_registered_tools_and_schemas_are_valid():
     server = CATIAMCPServer()
-    assert len(server._tool_router) == 112
+    names = [d["name"] for m in server._tool_modules for d in m.get_tool_definitions()]
+    assert len(names) == len(set(names)) == len(server._tool_router)
     assert {name for name in server._tool_router if name.startswith("catia_caa")} == {
         "catia_caa_demo_create_point",
     }
