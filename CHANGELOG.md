@@ -12,6 +12,16 @@ All notable changes to this project are documented here.
   automation help.
 
 ### Fixed
+- **Measuring a body without a solid locked it for the session** (found on
+  V5R19 SP2): `SPAWorkbench.GetMeasurable` on such a body (empty, sketches
+  or surfaces only, or only deactivated or failed features) made later
+  volume, area and CoG measurements of it fail, even after features were
+  added. `catia_get_inertia`, the pocket and pattern volume checks,
+  `catia_measure_distance` and `catia_diagnose` now check for a solid through
+  `SPAWorkbench.Inertias` first; a body without one measures volume 0.
+  If the check itself cannot run, the volume is reported as unavailable
+  instead of 0. Live-verified on V5R19 SP2 and V5 R34 SP3. Contributed by
+  @Fl0x23 in #28.
 - **`catia_hole` ignored `depth`** (#43): on V5 R34 every hole was 10 mm deep
   while the tool reported the requested value. The depth is now set on
   `BottomLimit.Dimension` after creation. Live-verified on V5 R34 SP3 with

@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection, resolve_in_work_body
+from catia_mcp.tools.measurement import body_measurable
 
 _BOOLEAN_OPS: dict[str, tuple[str, str]] = {
     "catia_boolean_add": ("AddNewAdd", "Add"),
@@ -810,23 +811,23 @@ class PartDesignTools:
         return f"Pad created: {height} mm ({direction}). Feature: '{pad.Name}'"
 
     def _body_volume_mm3(self, part: Any, body: Any) -> float | None:
-        """Measure the body's solid volume in mm3, or None if unavailable."""
+        """Measure the body's solid volume in mm3, or None if unavailable.
+
+        A body without a computed solid measures 0 without touching
+        Measurable, which would lock it (see measurement.body_has_solid).
+        """
         try:
             doc = part.Parent
             try:
                 spa = doc.GetWorkbench("SPAWorkbench")
             except AttributeError:
                 spa = self.conn.app.GetWorkbench("SPAWorkbench")
-            ref = part.CreateReferenceFromObject(body)
-            measurable = spa.GetMeasurable(ref)
-            try:
-                # On V5-6R2020 (B30), late-bound Measurable scalars read 0;
-                # re-dispatching binds the type info (see measurement.py).
-                import win32com.client
-
-                measurable = win32com.client.Dispatch(measurable)
-            except Exception:
-                pass
+            # On V5-6R2020 (B30), late-bound Measurable scalars read 0;
+            # body_measurable re-dispatches to bind the type info (see
+            # measurement.py).
+            measurable = body_measurable(self.conn.app, spa, part, body)
+            if measurable is None:
+                return 0.0
             return measurable.Volume * 1e9  # m3 -> mm3
         except Exception:
             return None

@@ -20,6 +20,7 @@ import sys
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
+from catia_mcp.tools.measurement import body_has_solid
 
 # Factory methods probed on an active Part document. These lists mirror
 # the methods the real tools call, so a probe that fails here fails the
@@ -221,6 +222,15 @@ class DiagnosticsTools:
             except AttributeError:
                 spa = self.conn.app.GetWorkbench("SPAWorkbench")
             body = part.Bodies.Item(1)
+            # GetMeasurable on a body without a solid locks it for the
+            # session (see measurement.body_has_solid), so such a body is
+            # not probed at all.
+            if not body_has_solid(self.conn.app, spa, body):
+                probe["measurable"] = (
+                    "not probed: the first body has no solid yet, and probing it "
+                    "would lock it for measurement (CATIA V5 bug)"
+                )
+                return probe
             ref = part.CreateReferenceFromObject(body)
             measurable = spa.GetMeasurable(ref)
         except Exception as e:
