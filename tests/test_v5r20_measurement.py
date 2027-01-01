@@ -221,6 +221,7 @@ def test_listing_reports_an_unknown_cell_type_as_an_error():
 
 def _measure_tools(sel, body, spa, monkeypatch):
     conn = SimpleNamespace(
+        app=None,
         ensure_connected=lambda: None,
         get_active_part_body=lambda: body,
         get_active_part=lambda: SimpleNamespace(CreateReferenceFromObject=lambda o: o),
