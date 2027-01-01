@@ -12,6 +12,8 @@ import re
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection, resolve_in_work_body
+from catia_mcp.effects import OK, classify_removal, removal_result
+from catia_mcp.tools.measurement import body_measurable
 
 _BOOLEAN_OPS: dict[str, tuple[str, str]] = {
     "catia_boolean_add": ("AddNewAdd", "Add"),
@@ -20,6 +22,17 @@ _BOOLEAN_OPS: dict[str, tuple[str, str]] = {
     "catia_boolean_assemble": ("AddNewAssemble", "Assemble"),
     "catia_boolean_union_trim": ("AddNewTrim", "Union Trim"),
 }
+
+# Shared by the material-removing tools that check their effect (#29).
+_REMOVAL_EFFECT_NOTE = (
+    "Measures the body volume before and after. Returns a structured result: "
+    "OK when material was removed; FEATURE_NO_EFFECT (volume unchanged) or "
+    "WRONG_GEOMETRY_EFFECT (material added) as an error. On an error the feature "
+    "stays in the tree: fix its inputs or remove it with catia_delete_feature. "
+    "If the volume cannot be measured, the result is a success with an "
+    "'unverified' warning. effects carries volume_before_mm3, volume_after_mm3 "
+    "and volume_delta_mm3."
+)
 
 
 def _boolean_schema(body_desc: str) -> dict[str, Any]:
@@ -128,7 +141,10 @@ class PartDesignTools:
                 "name": "catia_pocket",
                 "description": (
                     "Create a Pocket (cut extrusion) from the last sketch. "
-                    "Removes material by extruding a 2D profile inward."
+                    "Removes material by extruding a 2D profile inward. "
+                    "Without 'direction' or 'symmetric', a pocket that removes no "
+                    "material is flipped once. "
+                    + _REMOVAL_EFFECT_NOTE
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -183,7 +199,8 @@ class PartDesignTools:
                 "name": "catia_groove",
                 "description": (
                     "Create a Groove (revolution cut). "
-                    "Removes material by revolving a 2D profile around an axis."
+                    "Removes material by revolving a 2D profile around an axis. "
+                    + _REMOVAL_EFFECT_NOTE
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -252,7 +269,10 @@ class PartDesignTools:
                 "name": "catia_hole",
                 "description": (
                     "Create a Hole feature at a point in the active sketch. "
-                    "Supports simple, tapered, counterbored, and countersunk holes."
+                    "Supports simple, tapered, counterbored, and countersunk holes. "
+                    "Without 'reverse', a hole that removes no material is reversed "
+                    "once. "
+                    + _REMOVAL_EFFECT_NOTE
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -501,7 +521,9 @@ class PartDesignTools:
                 "name": "catia_split_solid",
                 "description": (
                     "Split the active solid body with a plane or surface, keeping "
-                    "material on one side ('positive' or 'negative') via AddNewSplit."
+                    "material on one side ('positive' or 'negative') via AddNewSplit. "
+                    "Keeping a side with no material is WRONG_GEOMETRY_EFFECT. "
+                    + _REMOVAL_EFFECT_NOTE
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -689,7 +711,7 @@ class PartDesignTools:
             },
         ]
 
-    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
+    def execute(self, tool_name: str, arguments: dict[str, Any]) -> str | dict[str, Any]:
         if tool_name in _BOOLEAN_OPS:
             method_name, op_label = _BOOLEAN_OPS[tool_name]
             return self._boolean_op(arguments, method_name, op_label)
@@ -810,36 +832,73 @@ class PartDesignTools:
         return f"Pad created: {height} mm ({direction}). Feature: '{pad.Name}'"
 
     def _body_volume_mm3(self, part: Any, body: Any) -> float | None:
-        """Measure the body's solid volume in mm3, or None if unavailable."""
+        """Measure the body's solid volume in mm3, or None if unavailable.
+
+        A body without a computed solid measures 0 without touching
+        Measurable, which would lock it (see measurement.body_has_solid).
+        """
         try:
             doc = part.Parent
             try:
                 spa = doc.GetWorkbench("SPAWorkbench")
             except AttributeError:
                 spa = self.conn.app.GetWorkbench("SPAWorkbench")
-            ref = part.CreateReferenceFromObject(body)
-            measurable = spa.GetMeasurable(ref)
-            try:
-                # On V5-6R2020 (B30), late-bound Measurable scalars read 0;
-                # re-dispatching binds the type info (see measurement.py).
-                import win32com.client
-
-                measurable = win32com.client.Dispatch(measurable)
-            except Exception:
-                pass
+            # On V5-6R2020 (B30), late-bound Measurable scalars read 0;
+            # body_measurable re-dispatches to bind the type info (see
+            # measurement.py).
+            measurable = body_measurable(self.conn.app, spa, part, body)
+            if measurable is None:
+                return 0.0
             return measurable.Volume * 1e9  # m3 -> mm3
         except Exception:
             return None
 
-    def _pocket(self, args: dict[str, Any]) -> str:
+    def _measure_removal(
+        self,
+        part: Any,
+        body: Any,
+        before: float | None,
+        update: Any,
+        flip: Any | None = None,
+        restore: Any | None = None,
+    ) -> tuple[float | None, bool]:
+        """Measure a material-removing feature after its update.
+
+        With ``flip``, a feature that removed no material (or added some) is
+        flipped once and kept flipped only if that removes material;
+        otherwise ``restore`` puts back the requested side, so the tree
+        reflects the caller's intent. Returns the volume after and whether
+        the flip was kept. An unmeasurable volume never triggers a flip.
+        """
+        after = self._body_volume_mm3(part, body)
+        if flip is None or classify_removal(before, after) in (None, OK):
+            return after, False
+        flip()
+        update()
+        flipped_after = self._body_volume_mm3(part, body)
+        if classify_removal(before, flipped_after) == OK:
+            return flipped_after, True
+        restore()
+        update()
+        return self._body_volume_mm3(part, body), False
+
+    @staticmethod
+    def _name(obj: Any) -> str | None:
+        try:
+            return str(obj.Name)
+        except Exception:
+            return None
+
+    def _pocket(self, args: dict[str, Any]) -> dict[str, Any]:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
-        body = self.conn.get_active_part_body()
         sf = part.ShapeFactory
 
         sketch = self._get_last_sketch(args.get("sketch_name"))
         # V5-6R2020: see _pad - the sketch's owning body must be in-work.
         _force_solid_inwork(part, sketch)
+        # Measure the body the pocket goes into: the one now in work.
+        body = self.conn.get_active_part_body()
         depth = args["depth"]
         reverse = args.get("direction") == "reverse"
         symmetric = args.get("symmetric", False)
@@ -867,52 +926,46 @@ class PartDesignTools:
         part.UpdateObject(pocket)
 
         explicit_direction = "direction" in args
-        flipped = False
-        after = self._body_volume_mm3(part, body)
-        if (
-            before is not None
-            and after is not None
-            and after >= before
-            and not explicit_direction
-            and not symmetric
-        ):
-            # No material removed and the caller did not pin the side: flip
-            # and re-verify instead of reporting a false success. An explicit
-            # 'direction' is honored as-is and reported honestly below.
-            pocket.DirectionOrientation = 0 if reverse else 1
-            part.UpdateObject(pocket)
-            new_after = self._body_volume_mm3(part, body)
-            if new_after is not None and new_after < before:
-                after = new_after
-                flipped = True
-            else:
-                # The flip did not help either: restore the requested
-                # orientation so the tree reflects the original intent.
-                pocket.DirectionOrientation = 1 if reverse else 0
-                part.UpdateObject(pocket)
-                after = self._body_volume_mm3(part, body)
+        # The caller did not pin the side: flip once if nothing was removed.
+        # An explicit 'direction' is honored as-is and reported honestly.
+        may_flip = not explicit_direction and not symmetric
 
+        def set_orientation(flipped: bool) -> None:
+            pocket.DirectionOrientation = int(reverse != flipped)
+
+        after, flipped = self._measure_removal(
+            part,
+            body,
+            before,
+            update=lambda: part.UpdateObject(pocket),
+            flip=(lambda: set_orientation(True)) if may_flip else None,
+            restore=lambda: set_orientation(False),
+        )
         self.conn.refresh_display()
 
-        if before is not None and after is not None:
-            removed = before - after
-            if removed <= 0:
-                return (
-                    f"FEATURE_NO_EFFECT: pocket '{pocket.Name}' was created in "
-                    f"the tree but removed no material"
-                    + (" in the requested direction" if explicit_direction
-                       else " in either direction")
-                    + f" (volume stayed {before:.1f} mm3). Check that the "
-                    "profile intersects the solid."
-                )
-            flip_note = " (direction auto-flipped to reach material)" if flipped else ""
-            return (
-                f"Pocket '{pocket.Name}' created: {depth} mm deep{flip_note}. "
-                f"Removed {removed:.1f} mm3 ({before:.1f} -> {after:.1f})."
+        flip_note = " Direction auto-flipped to reach material." if flipped else ""
+        if may_flip:
+            hint = (
+                "It removed nothing in either direction. Check that the profile "
+                "lies on or over the solid and that the depth reaches it."
             )
-        return (
-            f"Pocket created: {depth} mm deep. Feature: '{pocket.Name}' "
-            "(volume verification unavailable on this installation)."
+        elif symmetric:
+            hint = "Check that the profile lies on or over the solid."
+        else:
+            hint = (
+                "Check that the profile lies on or over the solid, or retry with "
+                "the other 'direction'."
+            )
+        return removal_result(
+            tool="catia_pocket",
+            label="Pocket",
+            feature_name=pocket.Name,
+            body_name=self._name(body),
+            before=before,
+            after=after,
+            summary=f"Pocket '{pocket.Name}' created: {depth} mm deep.{flip_note}",
+            hint=hint,
+            data={"depth_mm": depth, "flipped": flipped},
         )
 
     def _shaft(self, args: dict[str, Any]) -> str:
@@ -948,10 +1001,9 @@ class PartDesignTools:
         self.conn.refresh_display()
         return f"Shaft (revolution) created: {angle}°. Feature: '{shaft.Name}'"
 
-    def _groove(self, args: dict[str, Any]) -> str:
+    def _groove(self, args: dict[str, Any]) -> dict[str, Any]:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
-        body = self.conn.get_active_part_body()
         sf = part.ShapeFactory
 
         sketch = self._get_last_sketch(args.get("sketch_name"))
@@ -959,6 +1011,8 @@ class PartDesignTools:
 
         # V5-6R2020: see _pad - the sketch's owning body must be in-work.
         _force_solid_inwork(part, sketch)
+        body = self.conn.get_active_part_body()
+        before = self._body_volume_mm3(part, body)
         groove = sf.AddNewGroove(sketch)
         # V5-6R2020: revolution axis from the sketch's AbsoluteAxis.VDirection
         # (see _shaft); FirstAngle through the parameter-object fallback.
@@ -975,8 +1029,23 @@ class PartDesignTools:
             part.UpdateObject(groove)
         except Exception:
             part.Update()
+        after = self._body_volume_mm3(part, body)
         self.conn.refresh_display()
-        return f"Groove (revolution cut) created: {angle}°. Feature: '{groove.Name}'"
+        return removal_result(
+            tool="catia_groove",
+            label="Groove",
+            feature_name=groove.Name,
+            body_name=self._name(body),
+            before=before,
+            after=after,
+            summary=f"Groove '{groove.Name}' (revolution cut) created: {angle} deg.",
+            hint=(
+                "Check that the profile overlaps the solid when revolved about the "
+                "sketch's V axis"
+                + (", and that the angle sweeps through material." if angle < 360 else ".")
+            ),
+            data={"angle_deg": angle},
+        )
 
     def _safe_update(self, part: Any, feature: Any) -> None:
         """Update a feature; if CATIA rejects it, remove the broken feature
@@ -1095,10 +1164,9 @@ class PartDesignTools:
         self.conn.refresh_display()
         return f"Chamfer created: {length} mm at {angle} deg on {scope}. Feature: '{chamfer.Name}'"
 
-    def _hole(self, args: dict[str, Any]) -> str:
+    def _hole(self, args: dict[str, Any]) -> dict[str, Any]:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
-        body = self.conn.get_active_part_body()
         sf = part.ShapeFactory
 
         sketch = self._get_last_sketch(args.get("sketch_name"))
@@ -1107,6 +1175,8 @@ class PartDesignTools:
 
         # V5-6R2020: see _pad - the sketch's owning body must be in-work.
         _force_solid_inwork(part, sketch)
+        body = self.conn.get_active_part_body()
+        before = self._body_volume_mm3(part, body)
         # AddNewHole takes a support FACE reference; the sketch-positioned
         # form is AddNewHoleFromSketch. Diameter is a read-only Length
         # parameter object whose .Value is assigned.
@@ -1143,10 +1213,27 @@ class PartDesignTools:
             except Exception:
                 type_note = f" Type '{hole_type}' not applied (API rejected it); simple hole created."
 
-        try:
-            part.UpdateObject(hole)
-        except Exception:
-            part.Update()
+        def update_hole() -> None:
+            try:
+                part.UpdateObject(hole)
+            except Exception:
+                part.Update()
+
+        update_hole()
+
+        # An explicit 'reverse' (true or false) pins the drilling direction;
+        # otherwise a hole that removed nothing is reversed once, like a pocket.
+        explicit_reverse = "reverse" in args
+        after, flipped = self._measure_removal(
+            part,
+            body,
+            before,
+            update=update_hole,
+            flip=None if explicit_reverse else hole.Reverse,
+            restore=hole.Reverse,
+        )
+        if flipped:
+            reversed_note = " Direction auto-reversed to reach material."
 
         if args.get("threaded", False):
             # V5-6R2020: threading a hole that has not materialized yet
@@ -1166,9 +1253,29 @@ class PartDesignTools:
                 ) from error
             type_note += " Threaded."
         self.conn.refresh_display()
-        return (
-            f"Hole created: D{diameter} mm, depth {depth} mm. "
-            f"Feature: '{hole.Name}'.{reversed_note}{type_note}"
+        if explicit_reverse:
+            hint = (
+                "Check that the sketch point lies on a face of the solid, or retry "
+                f"with reverse={'false' if args['reverse'] else 'true'}."
+            )
+        else:
+            hint = (
+                "It removed nothing in either direction. Check that the sketch point "
+                "lies on a face of the solid."
+            )
+        return removal_result(
+            tool="catia_hole",
+            label="Hole",
+            feature_name=hole.Name,
+            body_name=self._name(body),
+            before=before,
+            after=after,
+            summary=(
+                f"Hole '{hole.Name}' created: D{diameter} mm, depth {depth} mm."
+                f"{reversed_note}{type_note}"
+            ),
+            hint=hint,
+            data={"diameter_mm": diameter, "depth_mm": depth, "flipped": flipped},
         )
 
     def _rect_pattern(self, args: dict[str, Any]) -> str:
@@ -1528,7 +1635,7 @@ class PartDesignTools:
         self.conn.refresh_display()
         return f"Thickness added: {offset} mm on {face_name}. Feature: '{thickness.Name}'"
 
-    def _split_solid(self, args: dict[str, Any]) -> str:
+    def _split_solid(self, args: dict[str, Any]) -> dict[str, Any]:
         """Split the active solid body with an origin plane or GSD surface."""
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
@@ -1547,13 +1654,32 @@ class PartDesignTools:
         ref = part.CreateReferenceFromObject(element)
 
         # ShapeFactory targets InWorkObject; switch off Geometrical Set if needed.
-        part.InWorkObject = self.conn.get_active_part_body()
+        body = self.conn.get_active_part_body()
+        part.InWorkObject = body
+        before = self._body_volume_mm3(part, body)
         split = sf.AddNewSplit(ref, side_map[keep_side])
         part.UpdateObject(split)
+        after = self._body_volume_mm3(part, body)
         self.conn.refresh_display()
-        return (
-            f"Split created: solid split by '{element_name}', "
-            f"kept {keep_side} side. Feature: '{split.Name}'"
+        other_side = "negative" if keep_side == "positive" else "positive"
+        return removal_result(
+            tool="catia_split_solid",
+            label="Split",
+            feature_name=split.Name,
+            body_name=self._name(body),
+            before=before,
+            after=after,
+            summary=(
+                f"Split '{split.Name}' created: solid split by '{element_name}', "
+                f"kept {keep_side} side."
+            ),
+            hint=(
+                f"Check that '{element_name}' crosses the solid, or retry with "
+                f"keep_side='{other_side}'."
+            ),
+            # Keeping the empty side leaves no solid: never the intended split.
+            allow_empty=False,
+            data={"splitting_element": element_name, "keep_side": keep_side},
         )
 
     def _find_splitting_element(self, part: Any, name: str) -> Any:

@@ -53,14 +53,14 @@ def test_default_does_not_reverse():
     hole = FakeHole()
     result = make_tools(hole)._hole({"diameter": 8, "depth": 20})
     assert hole.reverse_calls == 0
-    assert "reversed" not in result
+    assert "reversed" not in result["message"]
 
 
 def test_reverse_flips_direction_once():
     hole = FakeHole()
     result = make_tools(hole)._hole({"diameter": 8, "depth": 20, "reverse": True})
     assert hole.reverse_calls == 1
-    assert "Direction reversed." in result
+    assert "Direction reversed." in result["message"]
 
 
 def test_rejected_reverse_is_a_clear_error():

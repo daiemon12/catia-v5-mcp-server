@@ -76,14 +76,14 @@ def test_split_solid_resolves_geoset_nested_and_origin_planes():
     tools, part, body, gsd_plane, nested_surf, plane_yz, split_calls = make_tools()
 
     out1 = tools.execute("catia_split_solid", {"splitting_element": "Plane.1"})
-    assert "Split.1" in out1 and "kept positive side" in out1
+    assert "Split.1" in out1["message"] and "kept positive side" in out1["message"]
     assert split_calls[0] == (("ref_obj", gsd_plane), 0, body)
     assert part.InWorkObject is body
 
     out2 = tools.execute(
         "catia_split_solid", {"splitting_element": "Extrude.1", "keep_side": "negative"}
     )
-    assert "kept negative side" in out2
+    assert "kept negative side" in out2["message"]
     assert split_calls[1] == (("ref_obj", nested_surf), 1, body)
 
     tools.execute("catia_split_solid", {"splitting_element": "yz"})
