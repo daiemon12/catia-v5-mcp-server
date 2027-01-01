@@ -254,8 +254,11 @@ the open internet. Full setup and client configurations:
 For evaluations, audits or data extraction, start the server with
 `--read-only` (or `CATIA_MCP_READ_ONLY=1`). Only inspection and measurement
 tools are exposed: documents can be opened and read, nothing can be created,
-modified, saved or exported. See [SECURITY.md](SECURITY.md) for the network
-behaviour, data flows and the hash-pinned dependency lock file.
+modified, saved or exported. Every tool also exposes MCP `ToolAnnotations`
+(`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) so
+clients can apply the appropriate confirmation policy. See
+[SECURITY.md](SECURITY.md) for the network behaviour, data flows and the
+hash-pinned dependency lock file.
 
 ### 4. Start CATIA V5
 
