@@ -63,6 +63,11 @@ class ExportTools:
                             ),
                             "enum": ["step", "iges", "stl", "3dxml", "vrml"],
                         },
+                        "overwrite": {
+                            "type": "boolean",
+                            "description": "Allow replacing an existing export target (default: false).",
+                            "default": False,
+                        },
                     },
                     "required": ["file_path"],
                 },
@@ -147,7 +152,11 @@ class ExportTools:
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str | CallToolResult:
         match tool_name:
             case "catia_export":
-                return self._export(arguments["file_path"], arguments.get("format"))
+                return self._export(
+                    arguments["file_path"],
+                    arguments.get("format"),
+                    overwrite=bool(arguments.get("overwrite", False)),
+                )
             case "catia_screenshot":
                 return self._screenshot(
                     arguments.get("file_path"),
@@ -163,7 +172,13 @@ class ExportTools:
             case _:
                 raise ValueError(f"Unknown export tool: {tool_name}")
 
-    def _export(self, file_path: str, fmt: str | None = None) -> str:
+    def _export(
+        self,
+        file_path: str,
+        fmt: str | None = None,
+        *,
+        overwrite: bool = False,
+    ) -> str:
         self.conn.ensure_connected()
         doc = self.conn.active_document
 
@@ -179,17 +194,24 @@ class ExportTools:
                 f"Unsupported export format: '{fmt}'. Supported: {supported}"
             )
 
+        target = os.path.abspath(file_path)
+        if os.path.exists(target) and not overwrite:
+            raise FileExistsError(
+                f"Refusing to replace existing export '{target}'. "
+                "Pass overwrite=true to confirm replacement."
+            )
+
         # Ensure output directory exists
-        output_dir = os.path.dirname(file_path)
+        output_dir = os.path.dirname(target)
         if output_dir and not os.path.exists(output_dir):
             os.makedirs(output_dir, exist_ok=True)
 
         # CATIA V5 export via SaveAs with format specification
-        doc.ExportData(file_path, FORMAT_MAP[fmt_key])
+        doc.ExportData(target, FORMAT_MAP[fmt_key])
 
         size_info = ""
-        if os.path.exists(file_path):
-            size_bytes = os.path.getsize(file_path)
+        if os.path.exists(target):
+            size_bytes = os.path.getsize(target)
             if size_bytes > 1024 * 1024:
                 size_info = f" ({size_bytes / (1024*1024):.1f} MB)"
             elif size_bytes > 1024:
@@ -197,7 +219,7 @@ class ExportTools:
             else:
                 size_info = f" ({size_bytes} bytes)"
 
-        return f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})"
+        return f"Exported to {target}{size_info} (format: {fmt_key.upper()})"
 
     def _screenshot(
         self,

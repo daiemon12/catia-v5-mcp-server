@@ -350,8 +350,8 @@ CATIA V5 Application
 | `catia_new_part` | Create a new Part document |
 | `catia_new_product` | Create a new Product (assembly) |
 | `catia_open_document` | Open an existing document |
-| `catia_save_document` | Save / Save As |
-| `catia_close_document` | Close active document |
+| `catia_save_document` | Save / Save As, existing targets require `overwrite=true` |
+| `catia_close_document` | Close active document, unsaved changes require `save=true` or `discard=true` |
 | `catia_list_documents` | List all open documents |
 | `catia_get_active_document_info` | Get detailed info about active document |
 
@@ -455,7 +455,7 @@ CATIA V5 Application
 ### Export Tools (4)
 | Tool | Description |
 |------|-------------|
-| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML |
+| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML, existing targets require `overwrite=true` |
 | `catia_screenshot` | Capture 3D view to image; optional `inline_image=true` returns JPEG as native MCP `ImageContent` |
 | `catia_set_view` | Set view orientation |
 | `catia_fit_all` | Fit all in view |

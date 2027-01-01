@@ -239,7 +239,12 @@ class CATIAMCPServer:
             if module is not self.caa_tools and name not in {"catia_connect", "catia_disconnect"}:
                 self.connection.ensure_connected()
             stage = "connect" if name == "catia_connect" else "execute"
-            result = module.execute(name, arguments)
+            # The CAA tool does its own preflight before any COM access.
+            if module is self.caa_tools or name in {"catia_connect", "catia_disconnect"}:
+                result = module.execute(name, arguments)
+            else:
+                with self.connection.suppress_alerts():
+                    result = module.execute(name, arguments)
             if isinstance(result, CallToolResult):
                 logger.info("Tool result: %s (CallToolResult)", name)
                 return result
