@@ -334,7 +334,7 @@ CATIA V5 Application
 
 ## Tool Reference
 
-### Document Tools (9)
+### Document Tools (11)
 | Tool | Description |
 |------|-------------|
 | `catia_connect` | Connect to CATIA V5 |
@@ -346,6 +346,8 @@ CATIA V5 Application
 | `catia_close_document` | Close active document |
 | `catia_list_documents` | List all open documents |
 | `catia_get_active_document_info` | Get detailed info about active document |
+| `catia_checkpoint_save` | Save a file-backed rollback copy of a saved CATPart (automatic copies are cleaned up on server stop) |
+| `catia_checkpoint_restore` | Restore a saved CATPart checkpoint by full path, keeping a pre-restore backup copy |
 
 ### Sketcher Tools (11)
 | Tool | Description |
