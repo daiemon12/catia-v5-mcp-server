@@ -218,8 +218,16 @@ class PartDesignTools:
                             "description": (
                                 "Indexed edge to fillet ('Edge.N' from "
                                 "catia_list_edges). Omit to fillet all edges "
-                                "of the last feature."
+                                "of the last feature (unless use_selection is true)."
                             ),
+                        },
+                        "use_selection": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, fillet the edge(s) currently selected by the user "
+                                "in CATIA's interactive selection (HSO) instead of edge_name."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["radius"],
@@ -242,7 +250,15 @@ class PartDesignTools:
                         },
                         "edge_name": {
                             "type": "string",
-                            "description": "Indexed edge to chamfer ('Edge.N' from catia_list_edges). Omit to chamfer all edges of the last feature.",
+                            "description": "Indexed edge to chamfer ('Edge.N' from catia_list_edges). Omit to chamfer all edges of the last feature (unless use_selection is true).",
+                        },
+                        "use_selection": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, chamfer the edge currently selected by the user "
+                                "in CATIA's interactive selection (HSO) instead of edge_name."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["length"],
@@ -440,10 +456,18 @@ class PartDesignTools:
                             "type": "array",
                             "items": {"type": "string"},
                             "description": (
-                                "REQUIRED: indexed faces to remove and open "
+                                "Indexed faces to remove and open "
                                 "('Face.N' from catia_list_faces); the first "
-                                "one anchors the shell."
+                                "one anchors the shell. Optional when use_selection=true."
                             ),
+                        },
+                        "use_selection": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, use the face(s) currently selected by the user "
+                                "in CATIA's interactive selection (HSO) as faces_to_remove."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["thickness"],
@@ -464,7 +488,15 @@ class PartDesignTools:
                         },
                         "face_name": {
                             "type": "string",
-                            "description": "REQUIRED: indexed face to draft ('Face.N' from catia_list_faces)",
+                            "description": "Indexed face to draft ('Face.N' from catia_list_faces). Optional when use_selection=true.",
+                        },
+                        "use_selection": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, draft the face currently selected by the user "
+                                "in CATIA's interactive selection (HSO) instead of face_name."
+                            ),
+                            "default": False,
                         },
                         "pulling_direction": {
                             "type": "string",
@@ -491,7 +523,15 @@ class PartDesignTools:
                         },
                         "face_name": {
                             "type": "string",
-                            "description": "REQUIRED: indexed face to thicken ('Face.N' from catia_list_faces)",
+                            "description": "Indexed face to thicken ('Face.N' from catia_list_faces). Optional when use_selection=true.",
+                        },
+                        "use_selection": {
+                            "type": "boolean",
+                            "description": (
+                                "If true, thicken the face currently selected by the user "
+                                "in CATIA's interactive selection (HSO) instead of face_name."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["offset"],
@@ -1037,6 +1077,43 @@ class PartDesignTools:
             )
         return int(m.group(1))
 
+    def _selection_references(
+        self,
+        kind_label: str,
+        *,
+        expected_kind: str,
+        max_count: int | None = None,
+    ) -> list[tuple[str, Any]]:
+        """Extract validated (label, Reference) pairs from the HSO selection."""
+        sel = self.conn.hso
+        count = int(sel.Count)
+        if count == 0:
+            raise ValueError(
+                f"No {kind_label} currently selected in CATIA. "
+                "Select one or more elements in the viewport first, or pass an explicit name."
+            )
+        if max_count is not None and count > max_count:
+            raise ValueError(
+                f"{kind_label.capitalize()} selection accepts at most {max_count} element(s), "
+                f"but {count} are selected. Select exactly one compatible {expected_kind}."
+            )
+        refs: list[tuple[str, Any]] = []
+        for i in range(1, count + 1):
+            item = sel.Item(i)
+            selected_type = str(getattr(item, "Type", "Unknown"))
+            normalized_type = selected_type.strip().lower()
+            if "surface" in normalized_type or not normalized_type.endswith(expected_kind):
+                raise ValueError(
+                    f"Selection.{i} is type '{selected_type}', but {kind_label} require "
+                    f"a {expected_kind}. Clear the selection or select a compatible element."
+                )
+            try:
+                label = str(item.Value.Name)
+            except Exception:
+                label = f"Selection.{i}"
+            refs.append((label, item.Reference))
+        return refs
+
     def _fillet(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
         part = self.conn.get_active_part()
@@ -1045,7 +1122,13 @@ class PartDesignTools:
 
         radius = args["radius"]
         edge_name = args.get("edge_name")
-        if edge_name:
+        extra_refs: list[tuple[str, Any]] = []
+        if args.get("use_selection"):
+            selected = self._selection_references("edge(s)", expected_kind="edge")
+            target = selected[0][1]
+            extra_refs = selected[1:]
+            scope = ", ".join(label for label, _ in selected)
+        elif edge_name:
             target = self._topo_reference("Edge", self._topo_index(edge_name, "Edge"))
             scope = edge_name
         else:
@@ -1059,10 +1142,25 @@ class PartDesignTools:
             1,       # catTangencyFilletEdgePropagation
             radius,
         )
+        applied = [selected[0][0]] if args.get("use_selection") else []
+        skipped: list[str] = []
+        for label, extra_ref in extra_refs:
+            try:
+                fillet.AddObjectToFillet(extra_ref)
+                applied.append(label)
+            except Exception as exc:
+                skipped.append(f"{label}: {exc}")
 
         part.UpdateObject(fillet)
         self.conn.refresh_display()
-        return f"Fillet created: R{radius} mm on {scope}. Feature: '{fillet.Name}'"
+        if args.get("use_selection"):
+            scope = ", ".join(applied)
+        result = f"Fillet created: R{radius} mm on {scope}. Feature: '{fillet.Name}'"
+        if args.get("use_selection"):
+            result += f" Applied: {', '.join(applied)}."
+            if skipped:
+                result += f" Skipped: {'; '.join(skipped)}."
+        return result
 
     def _chamfer(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -1073,7 +1171,11 @@ class PartDesignTools:
         length = args["length"]
         angle = args.get("angle", 45)
         edge_name = args.get("edge_name")
-        if edge_name:
+        if args.get("use_selection"):
+            selected = self._selection_references("edge", expected_kind="edge", max_count=1)
+            target = selected[0][1]
+            scope = selected[0][0]
+        elif edge_name:
             target = self._topo_reference("Edge", self._topo_index(edge_name, "Edge"))
             scope = edge_name
         else:
@@ -1440,17 +1542,22 @@ class PartDesignTools:
         sf = part.ShapeFactory
 
         thickness = args["thickness"]
-        faces = args.get("faces_to_remove") or []
-        if not faces:
-            raise ValueError(
-                "catia_shell requires 'faces_to_remove' with at least one "
-                "indexed face name ('Face.N' from catia_list_faces): "
-                "AddNewShell's first parameter is the face to remove."
-            )
-        refs = [
-            self._topo_reference("Face", self._topo_index(f, "Face"))
-            for f in faces
-        ]
+        if args.get("use_selection"):
+            selected = self._selection_references("face(s)", expected_kind="face")
+            faces = [label for label, _ in selected]
+            refs = [ref for _, ref in selected]
+        else:
+            faces = args.get("faces_to_remove") or []
+            if not faces:
+                raise ValueError(
+                    "catia_shell requires 'faces_to_remove' with at least one "
+                    "indexed face name ('Face.N' from catia_list_faces), or "
+                    "use_selection=true with faces selected in CATIA."
+                )
+            refs = [
+                self._topo_reference("Face", self._topo_index(f, "Face"))
+                for f in faces
+            ]
         # AddNewShell(iFaceToRemove, iInternalThickness, iExternalThickness)
         shell = sf.AddNewShell(refs[0], thickness, 0)
         skipped = []
@@ -1475,13 +1582,17 @@ class PartDesignTools:
         sf = part.ShapeFactory
 
         angle = args["angle"]
-        face_name = args.get("face_name")
-        if not face_name:
-            raise ValueError(
-                "catia_draft requires 'face_name' ('Face.N' from "
-                "catia_list_faces): the face to draft."
-            )
-        face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
+        if args.get("use_selection"):
+            selected = self._selection_references("face", expected_kind="face", max_count=1)
+            face_name, face_ref = selected[0]
+        else:
+            face_name = args.get("face_name")
+            if not face_name:
+                raise ValueError(
+                    "catia_draft requires 'face_name' ('Face.N' from "
+                    "catia_list_faces), or use_selection=true with a face selected in CATIA."
+                )
+            face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
 
         plane_key = args.get("pulling_direction", "xy").lower()
         planes = self.conn.get_origin_elements()
@@ -1513,13 +1624,17 @@ class PartDesignTools:
         sf = part.ShapeFactory
 
         offset = args["offset"]
-        face_name = args.get("face_name")
-        if not face_name:
-            raise ValueError(
-                "catia_thickness requires 'face_name' ('Face.N' from "
-                "catia_list_faces): the face to thicken."
-            )
-        face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
+        if args.get("use_selection"):
+            selected = self._selection_references("face", expected_kind="face", max_count=1)
+            face_name, face_ref = selected[0]
+        else:
+            face_name = args.get("face_name")
+            if not face_name:
+                raise ValueError(
+                    "catia_thickness requires 'face_name' ('Face.N' from "
+                    "catia_list_faces), or use_selection=true with a face selected in CATIA."
+                )
+            face_ref = self._topo_reference("Face", self._topo_index(face_name, "Face"))
 
         # AddNewThickness(iFaceToThicken, iOffset) - 2 parameters.
         thickness = sf.AddNewThickness(face_ref, offset)
