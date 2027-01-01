@@ -456,7 +456,7 @@ CATIA V5 Application
 | Tool | Description |
 |------|-------------|
 | `catia_export` | Export to STEP/IGES/STL/3DXML/VRML |
-| `catia_screenshot` | Capture 3D view to image |
+| `catia_screenshot` | Capture 3D view to image; optional `inline_image=true` returns JPEG as native MCP `ImageContent` |
 | `catia_set_view` | Set view orientation |
 | `catia_fit_all` | Fit all in view |
 
