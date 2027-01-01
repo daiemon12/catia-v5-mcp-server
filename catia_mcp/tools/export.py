@@ -6,11 +6,46 @@ Also includes screenshot capture.
 
 from __future__ import annotations
 
-import json
 import os
+import re
+import struct
 from typing import Any
 
 from catia_mcp.connection import CATIAConnection
+
+_ASCII_FACET_RE = re.compile(
+    r"facet\s+normal\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+"
+    r"outer\s+loop\s+"
+    r"vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+"
+    r"vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+"
+    r"vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)\s+"
+    r"endloop\s+endfacet",
+    re.IGNORECASE,
+)
+
+
+def _is_binary_stl(raw: bytes) -> bool:
+    if len(raw) < 84:
+        return False
+    tri_count = struct.unpack_from("<I", raw, 80)[0]
+    return len(raw) == 84 + 50 * tri_count
+
+
+def _ascii_stl_to_binary(raw: bytes) -> bytes:
+    if _is_binary_stl(raw):
+        return raw
+    text = raw.decode("utf-8", errors="strict")
+    facets: list[tuple[float, ...]] = [
+        tuple(float(v) for v in match.groups())
+        for match in _ASCII_FACET_RE.finditer(text)
+    ]
+    if not facets:
+        raise ValueError("Could not parse any facets from ASCII STL output.")
+    header = b"CATIA V5 MCP Binary STL".ljust(80, b"\x00")[:80]
+    parts = [header, struct.pack("<I", len(facets))]
+    for facet in facets:
+        parts.append(struct.pack("<12fH", *facet, 0))
+    return b"".join(parts)
 
 # CATIA export format identifiers
 FORMAT_MAP = {
@@ -59,6 +94,14 @@ class ExportTools:
                                 "One of: step, iges, stl, 3dxml, vrml"
                             ),
                             "enum": ["step", "iges", "stl", "3dxml", "vrml"],
+                        },
+                        "binary_stl": {
+                            "type": "boolean",
+                            "description": (
+                                "When exporting STL, convert CATIA's ASCII STL output "
+                                "to standard IEEE-754 little-endian Binary STL (default: false)."
+                            ),
+                            "default": False,
                         },
                     },
                     "required": ["file_path"],
@@ -126,7 +169,11 @@ class ExportTools:
     def execute(self, tool_name: str, arguments: dict[str, Any]) -> str:
         match tool_name:
             case "catia_export":
-                return self._export(arguments["file_path"], arguments.get("format"))
+                return self._export(
+                    arguments["file_path"],
+                    arguments.get("format"),
+                    binary_stl=bool(arguments.get("binary_stl", False)),
+                )
             case "catia_screenshot":
                 return self._screenshot(
                     arguments["file_path"],
@@ -140,7 +187,13 @@ class ExportTools:
             case _:
                 raise ValueError(f"Unknown export tool: {tool_name}")
 
-    def _export(self, file_path: str, fmt: str | None = None) -> str:
+    def _export(
+        self,
+        file_path: str,
+        fmt: str | None = None,
+        *,
+        binary_stl: bool = False,
+    ) -> str:
         self.conn.ensure_connected()
         doc = self.conn.active_document
 
@@ -164,6 +217,25 @@ class ExportTools:
         # CATIA V5 export via SaveAs with format specification
         doc.ExportData(file_path, FORMAT_MAP[fmt_key])
 
+        stl_note = ""
+        if binary_stl and fmt_key == "stl" and os.path.isfile(file_path):
+            with open(file_path, "rb") as fh:
+                raw = fh.read()
+            if not _is_binary_stl(raw):
+                converted = _ascii_stl_to_binary(raw)
+                temp_path = f"{file_path}.bin.tmp"
+                try:
+                    with open(temp_path, "wb") as fh:
+                        fh.write(converted)
+                    os.replace(temp_path, file_path)
+                finally:
+                    if os.path.exists(temp_path):
+                        try:
+                            os.remove(temp_path)
+                        except OSError:
+                            pass
+                stl_note = ", binary STL"
+
         size_info = ""
         if os.path.exists(file_path):
             size_bytes = os.path.getsize(file_path)
@@ -174,7 +246,7 @@ class ExportTools:
             else:
                 size_info = f" ({size_bytes} bytes)"
 
-        return f"Exported to {file_path}{size_info} (format: {fmt_key.upper()})"
+        return f"Exported to {file_path}{size_info} (format: {fmt_key.upper()}{stl_note})"
 
     def _screenshot(self, file_path: str, width: int = 1920, height: int = 1080) -> str:
         self.conn.ensure_connected()

@@ -447,7 +447,7 @@ CATIA V5 Application
 ### Export Tools (4)
 | Tool | Description |
 |------|-------------|
-| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML |
+| `catia_export` | Export to STEP/IGES/STL/3DXML/VRML; optional `binary_stl=true` converts CATIA ASCII STL to Binary STL |
 | `catia_screenshot` | Capture 3D view to image |
 | `catia_set_view` | Set view orientation |
 | `catia_fit_all` | Fit all in view |
