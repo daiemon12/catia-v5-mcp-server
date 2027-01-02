@@ -370,6 +370,15 @@ class PartDesignTools:
                             "type": "number",
                             "description": "Angular spacing in degrees (default: equal spacing = 360/count)",
                         },
+                        "radial_alignment": {
+                            "type": "boolean",
+                            "description": (
+                                "Rotate each instance radially around the axis so it stays "
+                                "aligned with the circle (default: true; set false to keep "
+                                "all instances parallel to the original orientation)."
+                            ),
+                            "default": True,
+                        },
                         "feature_name": {
                             "type": "string",
                             "description": "Feature to pattern. Defaults to last feature.",
@@ -1226,15 +1235,9 @@ class PartDesignTools:
             + effect
         )
 
-    def _mint_axis_reference(self, axis: str, center: list[float]) -> Any:
-        """Build a rotation-axis Reference from a GSD line in a throwaway
-        donor document.
-
-        Field-proven on V5R20: AddNewCircPattern fails with 0x80020009 when
-        the patterned document itself contains GSD geometry, but a Reference
-        minted from a line in a separate document is accepted and survives
-        closing that document.
-        """
+    def _open_donor_axis(self, axis: str, center: list[float]) -> tuple[Any, Any, Any, Any, Any]:
+        """Create a throwaway donor document with a GSD axis line and re-activate
+        the target document while keeping the donor open until pattern update finishes."""
         app = self.conn.app
         target_doc = app.ActiveDocument
         target_name = str(target_doc.Name)
@@ -1261,12 +1264,17 @@ class PartDesignTools:
             )
             geoset.AppendHybridShape(line)
             donor.Update()
-            # Both references are minted from the donor, exactly as the
-            # validated recipe does.
             axis_ref = donor.CreateReferenceFromObject(line)
             center_ref = donor.CreateReferenceFromName("")
-            return axis_ref, center_ref
-        finally:
+            target_doc.Activate()
+            if str(app.ActiveDocument.Name) != target_name:
+                raise RuntimeError(
+                    f"Could not re-activate '{target_name}' after creating "
+                    "the offset rotation axis; aborting before patterning the "
+                    "wrong document."
+                )
+            return axis_ref, center_ref, donor_doc, target_doc, previous_alerts
+        except Exception:
             try:
                 donor_doc.Close()
             except Exception:
@@ -1280,17 +1288,7 @@ class PartDesignTools:
                     app.DisplayFileAlerts = previous_alerts
                 except Exception:
                     pass
-            try:
-                if str(app.ActiveDocument.Name) != target_name:
-                    raise RuntimeError(
-                        f"Could not re-activate '{target_name}' after the "
-                        "donor round trip; aborting before patterning the "
-                        "wrong document."
-                    )
-            except RuntimeError:
-                raise
-            except Exception:
-                pass
+            raise
 
     def _circ_pattern(self, args: dict[str, Any]) -> str:
         self.conn.ensure_connected()
@@ -1310,46 +1308,72 @@ class PartDesignTools:
         center = args.get("center") or [0.0, 0.0, 0.0]
         if len(center) != 3:
             raise ValueError("center must be [x, y, z] in mm")
-        # Field-proven precondition: AddNewCircPattern fails with 0x80020009
-        # when the patterned document itself contains GSD geometry.
-        try:
-            geosets = part.HybridBodies.Count
-        except Exception:
-            geosets = 0
-        if geosets:
-            raise RuntimeError(
-                "catia_circ_pattern cannot run on a part that contains "
-                "geometrical sets (GSD geometry): CATIA rejects the pattern "
-                "with 0x80020009 in that case. Remove the geometrical sets "
-                "or pattern a GSD-free part."
-            )
-        self._get_last_shape(args.get("feature_name"))  # validate early
+        radial_alignment = bool(args.get("radial_alignment", True))
+        feature = self._get_last_shape(args.get("feature_name"))  # validate early
 
-        axis_ref, center_ref = self._mint_axis_reference(axis, center)
-        # Re-resolve after the donor round trip: the active document changed
-        # and came back.
-        part = self.conn.get_active_part()
-        body = self.conn.get_active_part_body()
-        sf = part.ShapeFactory
-        feature = self._get_last_shape(args.get("feature_name"))
+        at_origin = all(abs(float(coord)) < 1e-9 for coord in center)
+        donor_doc = None
+        target_doc = None
+        previous_alerts = None
+        if at_origin:
+            # Native origin-plane reference inside the target part: normal to
+            # PlaneXY = Z axis, PlaneYZ = X axis, PlaneZX = Y axis. Avoids
+            # cross-document dangling references and works with GSD present.
+            plane_key = {"z": "xy", "x": "yz", "y": "zx"}[axis]
+            planes = self.conn.get_origin_elements()
+            axis_ref = part.CreateReferenceFromObject(planes[plane_key])
+            center_ref = part.CreateReferenceFromName("")
+        else:
+            try:
+                geosets = part.HybridBodies.Count
+            except Exception:
+                geosets = 0
+            if geosets:
+                raise RuntimeError(
+                    "catia_circ_pattern with a non-origin center cannot run on a "
+                    "part that contains geometrical sets (GSD geometry): CATIA "
+                    "rejects the pattern with 0x80020009 in that case."
+                )
+            axis_ref, center_ref, donor_doc, target_doc, previous_alerts = (
+                self._open_donor_axis(axis, center)
+            )
+            part = self.conn.get_active_part()
+            body = self.conn.get_active_part_body()
+            sf = part.ShapeFactory
+            feature = self._get_last_shape(args.get("feature_name"))
 
         before = self._body_volume_mm3(part, body)
-        part.InWorkObject = body
-        # AddNewCircPattern takes 12 parameters; instances around the axis
-        # belong in the ANGULAR slot (3rd). Flags as field-validated
-        # (4 bosses at radius 40, angles 0/90/180/270 on V5R20).
-        pattern = sf.AddNewCircPattern(
-            feature,
-            1, count,              # radial copies, angular copies
-            0.0, angular_spacing,  # radial step, angular step (deg)
-            1, 1,                  # position of the original
-            center_ref, axis_ref,  # rotation center (from axis line), axis
-            False,                 # reversed rotation axis
-            0.0,                   # rotation angle
-            False,                 # radius aligned
-        )
-
-        self._safe_update(part, pattern)
+        try:
+            part.InWorkObject = body
+            # AddNewCircPattern takes 12 parameters; instances around the axis
+            # belong in the ANGULAR slot (3rd).
+            pattern = sf.AddNewCircPattern(
+                feature,
+                1, count,              # radial copies, angular copies
+                0.0, angular_spacing,  # radial step, angular step (deg)
+                1, 1,                  # position of the original
+                center_ref, axis_ref,  # rotation center, rotation axis
+                False,                 # reversed rotation axis
+                0.0,                   # rotation angle
+                radial_alignment,      # radial alignment
+            )
+            self._safe_update(part, pattern)
+        finally:
+            if donor_doc is not None:
+                try:
+                    donor_doc.Close()
+                except Exception:
+                    pass
+                if target_doc is not None:
+                    try:
+                        target_doc.Activate()
+                    except Exception:
+                        pass
+                if previous_alerts is not None:
+                    try:
+                        self.conn.app.DisplayFileAlerts = previous_alerts
+                    except Exception:
+                        pass
         self.conn.refresh_display()
         after = self._body_volume_mm3(part, body)
         effect = ""
